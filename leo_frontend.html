@@ -3,685 +3,1154 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>L.E.O. HUD Terminal</title>
+    <title>L.E.O. — Desktop AI Orchestrator</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;800;900&family=JetBrains+Mono:wght@300;400;500;700&family=Rajdhani:wght@500;600;700&display=swap');
-
         :root {
-            --bg-color: #030712;
-            --border-cyan: rgba(0, 240, 255, 0.35);
-            --glow-cyan: rgba(0, 240, 255, 0.25);
-            --neon-cyan: #00F0FF;
-            --neon-gold: #FFD700;
-            --neon-amber: #FF9E0B;
-            --neon-emerald: #10B981;
-            --text-main: #E2E8F0;
-            --text-dim: #64748B;
-            --panel-bg: rgba(6, 16, 37, 0.88);
-            --panel-border: rgba(0, 240, 255, 0.25);
+            --bg-0: #08090c;
+            --bg-1: #0b0d12;
+            --bg-2: #10131a;
+            --bg-3: #161a23;
+            --line: rgba(255, 255, 255, 0.055);
+            --line-2: rgba(255, 255, 255, 0.11);
+            --text-1: #e9ebf1;
+            --text-2: #9aa2b4;
+            --text-3: #5d6577;
+            --standby: #7d879e;
+            --listening: #58a7e8;
+            --thinking: #e0a44e;
+            --speaking: #efc26a;
+            --state: var(--standby);
+            --state-soft: rgba(125, 135, 158, 0.10);
+            --state-border: rgba(125, 135, 158, 0.30);
+            --state-glow: rgba(125, 135, 158, 0.40);
+            --font-display: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif;
+            --font-body: 'Inter', 'Segoe UI', system-ui, sans-serif;
+            --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+        }
+
+        .hud-card[data-state="listening"] {
+            --state: var(--listening);
+            --state-soft: rgba(88, 167, 232, 0.12);
+            --state-border: rgba(88, 167, 232, 0.38);
+            --state-glow: rgba(88, 167, 232, 0.50);
+        }
+        .hud-card[data-state="thinking"] {
+            --state: var(--thinking);
+            --state-soft: rgba(224, 164, 78, 0.12);
+            --state-border: rgba(224, 164, 78, 0.40);
+            --state-glow: rgba(224, 164, 78, 0.50);
+        }
+        .hud-card[data-state="speaking"] {
+            --state: var(--speaking);
+            --state-soft: rgba(239, 194, 106, 0.13);
+            --state-border: rgba(239, 194, 106, 0.42);
+            --state-glow: rgba(239, 194, 106, 0.55);
         }
 
         * {
             box-sizing: border-box;
-            user-select: none;
             margin: 0;
             padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
         }
 
         html, body {
             width: 100vw;
             height: 100vh;
-            background-color: var(--bg-color) !important;
-            color: var(--text-main);
-            font-family: 'JetBrains Mono', monospace;
             overflow: hidden;
+            background: transparent;
         }
 
-        /* ======================================================================
-           PHASE 1.1: BASE HUD (FLOATING LOGO STATE: 150px x 150px)
-           ====================================================================== */
+        body {
+            color: var(--text-1);
+            font-family: var(--font-body);
+            font-size: 14px;
+            line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        ::selection {
+            background: rgba(224, 164, 78, 0.30);
+            color: #ffffff;
+        }
+
+        /* ==============================
+           WINDOW SHELL
+           ============================== */
         .hud-card {
+            position: relative;
             width: 100%;
             height: 100%;
-            border-radius: 12px;
-            background: #030712;
-            border: 1px solid rgba(0, 240, 255, 0.35);
-            box-shadow: inset 0 0 15px rgba(0, 240, 255, 0.15);
             display: flex;
-            justify-content: center;
             align-items: center;
-            position: relative;
+            justify-content: center;
+            border-radius: 20px;
+            background: radial-gradient(130% 130% at 50% 0%, #10131b 0%, #0b0d12 52%, #08090c 100%);
+            border: 1px solid var(--line-2);
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.60), inset 0 1px 0 rgba(255, 255, 255, 0.045);
             -webkit-app-region: drag;
             cursor: grab;
-            box-sizing: border-box;
-            transition: border-color 0.3s ease, box-shadow 0.3s ease;
+            transition: border-color 0.25s ease;
         }
 
-        .hud-card:active {
-            cursor: grabbing;
+        .hud-card:active { cursor: grabbing; }
+        .hud-card:hover { border-color: rgba(255, 255, 255, 0.17); }
+
+        .hud-card.expanded {
+            display: block;
+            border-radius: 0;
+            border: none;
+            background: var(--bg-0);
+            box-shadow: none;
+            cursor: default;
         }
 
-        /* 3D Core Stage */
-        .hud-stage-3d {
-            width: 140px;
-            height: 140px;
+        .hud-card.expanded:active { cursor: default; }
+
+        /* ==============================
+           ORB CORE
+           ============================== */
+        .stage {
+            width: 108px;
+            height: 108px;
             position: relative;
             display: flex;
-            justify-content: center;
             align-items: center;
-            perspective: 600px;
+            justify-content: center;
         }
 
-        .sphere-container {
+        .stage .orb {
             width: 100%;
             height: 100%;
-            position: relative;
-            transform-style: preserve-3d;
-            animation: float3D 4s ease-in-out infinite;
+            display: block;
+            overflow: visible;
         }
 
-        .layer-flat, .layer-gyro-y, .layer-gyro-x {
-            position: absolute;
-            width: 100%;
-            height: 100%;
-            transform-style: preserve-3d;
+        .rail .stage {
+            width: 150px;
+            height: 150px;
+            margin: 8px auto 2px;
         }
 
-        /* Default (Standby / Idle) Gyro Spin Animations */
-        .layer-gyro-y { animation: spinY 12s linear infinite; }
-        .layer-gyro-x { animation: spinX 9s linear infinite; }
-
-        @keyframes spinY {
-            from { transform: rotateY(0deg) rotateZ(0deg); }
-            to { transform: rotateY(360deg) rotateZ(360deg); }
+        .orb-ticks {
+            fill: none;
+            stroke: rgba(255, 255, 255, 0.09);
+            stroke-width: 5;
+            stroke-dasharray: 1.5 10.23;
         }
 
-        @keyframes spinX {
-            from { transform: rotateX(0deg) rotateZ(0deg); }
-            to { transform: rotateX(360deg) rotateZ(-360deg); }
+        .orb-arc {
+            transform-box: view-box;
+            transform-origin: 50% 50%;
         }
 
-        @keyframes spinCW {
-            from { transform: rotate(0deg); }
-            to { transform: rotate(360deg); }
+        .orb-arc circle {
+            fill: none;
+            stroke-linecap: round;
         }
 
-        @keyframes spinCCW {
-            from { transform: rotate(0deg); }
-            to { transform: rotate(-360deg); }
+        .orb-arc-a { animation: orbSpin 26s linear infinite; }
+        .orb-arc-a circle {
+            stroke: var(--state);
+            stroke-width: 2;
+            stroke-dasharray: 170 70 45 318.2;
+            opacity: 0.9;
+            transition: stroke 0.4s ease;
         }
 
-        @keyframes pulseGlow {
-            0%, 100% { transform: scale(1); opacity: 0.85; }
-            50% { transform: scale(1.15); opacity: 1; filter: drop-shadow(0 0 10px #FFD700); }
+        .orb-arc-b { animation: orbSpinRev 40s linear infinite; }
+        .orb-arc-b circle {
+            stroke: rgba(255, 255, 255, 0.13);
+            stroke-width: 1.5;
+            stroke-dasharray: 95 150 35 216.4;
         }
 
-        @keyframes float3D {
-            0%, 100% { transform: translateY(0px); }
-            50% { transform: translateY(-3px); }
+        @keyframes orbSpin { to { transform: rotate(360deg); } }
+        @keyframes orbSpinRev { to { transform: rotate(-360deg); } }
+
+        .orb-wave {
+            fill: none;
+            stroke: var(--state);
+            stroke-width: 1.5;
+            opacity: 0;
+            transform-box: view-box;
+            transform-origin: 50% 50%;
         }
 
-        /* Base Floating Status Label */
+        .leo-core-stop-a { stop-color: var(--state); stop-opacity: 0.5; transition: stop-color 0.4s ease; }
+        .leo-core-stop-b { stop-color: var(--state); stop-opacity: 0.14; transition: stop-color 0.4s ease; }
+
+        .orb-core {
+            fill: var(--state);
+            filter: drop-shadow(0 0 10px var(--state-glow));
+            transform-box: view-box;
+            transform-origin: 50% 50%;
+            animation: breathe 3.4s ease-in-out infinite;
+            transition: fill 0.4s ease;
+        }
+
+        @keyframes breathe {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.12); }
+        }
+
+        .listening-mode .orb-arc-a { animation-duration: 6s; }
+        .listening-mode .orb-arc-b { animation-duration: 11s; }
+        .listening-mode .orb-core { animation-duration: 1.7s; }
+
+        .thinking-mode .orb-arc-a { animation-duration: 9s; }
+        .thinking-mode .orb-arc-b { animation-duration: 15s; }
+        .thinking-mode .orb-core { animation-duration: 2.6s; }
+
+        .speaking-mode .orb-arc-a { animation-duration: 13s; }
+        .speaking-mode .orb-arc-b { animation-duration: 19s; }
+        .speaking-mode .orb-core { animation-duration: 2.1s; }
+        .speaking-mode .orb-wave { animation: waveOut 2.6s cubic-bezier(0.2, 0.55, 0.45, 1) infinite; }
+        .speaking-mode .orb-wave-2 { animation-delay: 1.3s; }
+
+        @keyframes waveOut {
+            0% { transform: scale(0.62); opacity: 0; }
+            18% { opacity: 0.45; }
+            100% { transform: scale(1.35); opacity: 0; }
+        }
+
         .status-label {
             position: absolute;
-            bottom: 8px;
-            font-family: 'Orbitron', monospace;
-            font-size: 10px;
-            font-weight: 700;
-            color: var(--neon-cyan);
-            text-transform: uppercase;
-            letter-spacing: 1.5px;
-            text-shadow: 0 0 5px rgba(0, 240, 255, 0.8), 0 0 8px #030712;
-            z-index: 10;
+            bottom: 13px;
+            left: 0;
+            right: 0;
+            text-align: center;
+            font-family: var(--font-display);
+            font-size: 8.5px;
+            font-weight: 600;
+            letter-spacing: 0.34em;
+            text-indent: 0.34em;
+            color: var(--state);
+            opacity: 0.9;
             pointer-events: none;
+            transition: color 0.3s ease;
         }
 
-        /* ======================================================================
-           PHASE 2: DYNAMIC STATE INDICATORS (IDLE, LISTENING, PROCESSING, SPEAKING)
-           ====================================================================== */
-        /* --- LISTENING MODE --- */
-        .hud-stage-3d.listening-mode .layer-gyro-y { animation: spinY 2.4s linear infinite !important; }
-        .hud-stage-3d.listening-mode .layer-gyro-x { animation: spinX 1.8s linear infinite !important; }
-        .hud-stage-3d.listening-mode .central-core {
-            fill: #00F0FF !important;
-            filter: drop-shadow(0 0 12px #00F0FF) !important;
-        }
-        .hud-card:has(.hud-stage-3d.listening-mode) {
-            border-color: rgba(0, 240, 255, 0.85);
-            box-shadow: 0 0 20px rgba(0, 240, 255, 0.45);
-        }
-
-        /* --- PROCESSING / THINKING MODE --- */
-        .hud-stage-3d.thinking-mode .layer-gyro-y { animation: spinY 3.8s linear infinite !important; }
-        .hud-stage-3d.thinking-mode .layer-gyro-x { animation: spinX 3.0s linear infinite !important; }
-        .hud-stage-3d.thinking-mode .central-core {
-            fill: #FF9E0B !important;
-            filter: drop-shadow(0 0 14px #FFD700) !important;
-        }
-        .hud-card:has(.hud-stage-3d.thinking-mode) {
-            border-color: rgba(255, 180, 0, 0.8);
-            box-shadow: 0 0 20px rgba(255, 180, 0, 0.4);
-        }
-
-        /* --- SPEAKING MODE --- */
-        .hud-stage-3d.speaking-mode .layer-gyro-y { animation: spinY 4.5s linear infinite !important; }
-        .hud-stage-3d.speaking-mode .layer-gyro-x { animation: spinX 3.5s linear infinite !important; }
-        .hud-stage-3d.speaking-mode .central-core {
-            fill: #FFD700 !important;
-            filter: drop-shadow(0 0 14px #FFD700) !important;
-        }
-        .hud-card:has(.hud-stage-3d.speaking-mode) {
-            border-color: rgba(255, 215, 0, 0.8);
-            box-shadow: 0 0 22px rgba(255, 215, 0, 0.4);
-        }
-
-        /* ======================================================================
-           PHASE 1.2: MAXIMIZED HUD (TOGGLED VIA F8 HOTKEY: 1280px x 800px)
-           ====================================================================== */
-        .hud-card.expanded {
-            width: 100vw;
-            height: 100vh;
-            border-radius: 0;
-            padding: 16px;
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-            background: #02060f;
-            box-shadow: inset 0 0 40px rgba(0, 240, 255, 0.08);
-            cursor: default;
-            border: none;
-            overflow: hidden;
-        }
-
+        /* ==============================
+           EXPANDED PANEL
+           ============================== */
         .terminal-panel {
+            position: relative;
             display: none;
             width: 100%;
             height: 100%;
             flex-direction: column;
-            opacity: 0;
-            transition: opacity 0.3s ease;
-            min-height: 0;
         }
 
         .hud-card.expanded .terminal-panel {
             display: flex;
-            opacity: 1;
+            animation: panelIn 0.28s ease;
         }
 
-        .hud-card.expanded .status-label {
-            display: none;
+        .hud-card.expanded .status-label { display: none; }
+
+        @keyframes panelIn {
+            from { opacity: 0; transform: scale(0.992); }
+            to { opacity: 1; transform: none; }
         }
 
-        /* Maximized Topbar */
-        .terminal-header {
+        .state-glow {
+            position: absolute;
+            top: -1px;
+            left: 0;
+            right: 0;
+            height: 1px;
+            background: linear-gradient(90deg, transparent 8%, var(--state) 50%, transparent 92%);
+            opacity: 0.4;
+            pointer-events: none;
+            transition: opacity 0.4s ease;
+        }
+
+        /* ==============================
+           TOPBAR
+           ============================== */
+        .topbar {
+            height: 54px;
+            flex: none;
             display: flex;
-            justify-content: space-between;
             align-items: center;
-            padding-bottom: 12px;
-            border-bottom: 1px solid var(--panel-border);
+            justify-content: space-between;
+            padding: 0 14px 0 18px;
+            border-bottom: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.012);
             -webkit-app-region: drag;
-            cursor: grab;
         }
 
-        .terminal-header:active {
-            cursor: grabbing;
-        }
-
-        .header-title-box {
+        .topbar-left {
             display: flex;
             align-items: center;
             gap: 12px;
         }
 
-        .header-title {
-            font-family: 'Orbitron', sans-serif;
-            font-size: 1.05rem;
-            font-weight: 800;
-            letter-spacing: 2px;
-            color: var(--neon-cyan);
-            text-shadow: 0 0 10px rgba(0, 240, 255, 0.4);
+        .brand-mark {
+            width: 20px;
+            height: 20px;
+            color: var(--state);
+            transition: color 0.4s ease;
+        }
+
+        .brand-name {
+            font-family: var(--font-display);
+            font-weight: 700;
+            font-size: 14.5px;
+            letter-spacing: 0.14em;
+            color: var(--text-1);
+        }
+
+        .brand-sub {
+            font-family: var(--font-display);
+            font-size: 9.5px;
+            font-weight: 500;
+            letter-spacing: 0.26em;
+            text-transform: uppercase;
+            color: var(--text-3);
+            padding-left: 12px;
+            border-left: 1px solid var(--line-2);
         }
 
         .status-pill {
-            font-family: 'Orbitron', sans-serif;
-            font-size: 0.7rem;
-            padding: 4px 12px;
-            border-radius: 12px;
-            background: rgba(0, 240, 255, 0.1);
-            border: 1px solid var(--neon-cyan);
-            color: var(--neon-cyan);
-            font-weight: 700;
-            letter-spacing: 1.5px;
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            margin-left: 6px;
+            padding: 4.5px 11px 4.5px 9px;
+            border-radius: 999px;
+            background: var(--state-soft);
+            border: 1px solid var(--state-border);
+            font-family: var(--font-display);
+            font-size: 9.5px;
+            font-weight: 600;
+            letter-spacing: 0.22em;
             text-transform: uppercase;
+            color: var(--state);
+            transition: background 0.3s ease, border-color 0.3s ease, color 0.3s ease;
         }
 
-        .status-pill.listening { color: #38bdf8; border-color: #38bdf8; background: rgba(56, 189, 248, 0.15); }
-        .status-pill.thinking { color: var(--neon-amber); border-color: var(--neon-amber); background: rgba(255, 158, 11, 0.15); }
-        .status-pill.speaking { color: var(--neon-gold); border-color: var(--neon-gold); background: rgba(255, 215, 0, 0.15); }
+        .pill-dot {
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: var(--state);
+            box-shadow: 0 0 8px var(--state-glow);
+            animation: pulseDot 2.2s ease-in-out infinite;
+        }
 
-        .header-controls {
+        @keyframes pulseDot {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.45; transform: scale(0.78); }
+        }
+
+        .topbar-right {
             display: flex;
             align-items: center;
-            gap: 12px;
+            gap: 10px;
             -webkit-app-region: no-drag;
         }
 
-        .key-hint {
-            font-size: 0.72rem;
-            color: var(--text-dim);
+        .btn-ghost {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 7px 12px;
+            border-radius: 9px;
+            background: transparent;
+            border: 1px solid var(--line-2);
+            color: var(--text-2);
+            font-family: var(--font-body);
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.1s ease;
+        }
+
+        .btn-ghost svg { width: 14px; height: 14px; }
+
+        .btn-ghost:hover {
+            background: var(--bg-2);
+            border-color: rgba(255, 255, 255, 0.2);
+            color: var(--text-1);
+        }
+
+        .btn-ghost:active { transform: scale(0.97); }
+
+        .topbar-hint {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            font-size: 11px;
+            color: var(--text-3);
+            margin-right: 2px;
         }
 
         kbd {
-            background: rgba(255, 255, 255, 0.08);
-            border: 1px solid rgba(255, 255, 255, 0.2);
-            border-radius: 4px;
+            font-family: var(--font-mono);
+            font-size: 9.5px;
+            color: var(--text-2);
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--line-2);
+            border-bottom-width: 2px;
+            border-radius: 5px;
             padding: 2px 6px;
-            color: var(--neon-cyan);
-            font-size: 0.7rem;
+            white-space: nowrap;
         }
 
-        .btn-ctrl {
-            background: rgba(0, 240, 255, 0.1);
-            border: 1px solid var(--border-cyan);
-            color: var(--neon-cyan);
-            border-radius: 6px;
-            padding: 6px 12px;
-            font-family: 'Orbitron', sans-serif;
-            font-size: 0.75rem;
-            cursor: pointer;
-            transition: all 0.2s ease;
-        }
-
-        .btn-ctrl:hover {
-            background: rgba(0, 240, 255, 0.25);
-            box-shadow: 0 0 10px var(--neon-cyan);
-        }
-
-        .btn-vision {
-            background: rgba(255, 215, 0, 0.1);
-            border: 1px solid rgba(255, 215, 0, 0.4);
-            color: var(--neon-gold);
-        }
-
-        .btn-vision:hover {
-            background: rgba(255, 215, 0, 0.25);
-            box-shadow: 0 0 12px var(--neon-gold);
-        }
-
-        /* Maximized Main Split Grid */
-        .terminal-grid {
+        .btn-icon {
+            width: 31px;
+            height: 31px;
             display: grid;
-            grid-template-columns: 320px 1fr;
-            gap: 16px;
-            flex: 1;
-            min-height: 0;
-            margin-top: 8px;
-        }
-
-        /* Left Docked Sidebar */
-        .terminal-sidebar {
-            background: var(--panel-bg);
-            border: 1px solid var(--panel-border);
-            border-radius: 10px;
-            padding: 14px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: space-between;
-            min-height: 0;
-            overflow-y: auto;
-            gap: 12px;
-        }
-
-        .hud-card.expanded .hud-stage-3d {
-            width: 170px;
-            height: 170px;
-        }
-
-        /* Audio Visualizer Spectrum */
-        .spectrum-container {
-            display: flex;
-            align-items: flex-end;
-            justify-content: space-between;
-            width: 100%;
-            height: 32px;
-            gap: 3px;
-            padding: 3px 6px;
-            background: rgba(2, 6, 15, 0.6);
-            border-radius: 4px;
-            border: 1px solid rgba(0, 240, 255, 0.15);
-        }
-
-        .spectrum-bar {
-            flex: 1;
-            background: linear-gradient(180deg, var(--neon-cyan) 0%, rgba(0, 240, 255, 0.1) 100%);
-            border-radius: 2px;
-            height: 15%;
-            transition: height 0.12s ease;
-        }
-
-        /* Telemetry Rows */
-        .telemetry-list {
-            width: 100%;
-            font-size: 0.72rem;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-
-        .telemetry-row {
-            display: flex;
-            justify-content: space-between;
-            color: var(--text-dim);
-        }
-
-        .telemetry-row span.val {
-            color: var(--neon-cyan);
-            font-weight: bold;
-        }
-
-        .btn-mic-action {
-            width: 100%;
-            padding: 10px 14px;
-            background: rgba(0, 240, 255, 0.08);
-            border: 1px solid var(--border-cyan);
-            border-radius: 6px;
-            color: var(--neon-cyan);
-            font-family: 'Orbitron', sans-serif;
-            font-size: 0.75rem;
-            font-weight: 700;
-            letter-spacing: 1px;
+            place-items: center;
+            border-radius: 9px;
+            background: transparent;
+            border: 1px solid var(--line-2);
+            color: var(--text-2);
             cursor: pointer;
+            transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.1s ease;
+        }
+
+        .btn-icon svg { width: 15px; height: 15px; }
+
+        .btn-icon:hover {
+            background: var(--bg-2);
+            color: var(--text-1);
+            border-color: rgba(255, 255, 255, 0.2);
+        }
+
+        .btn-icon:active { transform: scale(0.94); }
+
+        /* ==============================
+           LAYOUT
+           ============================== */
+        .layout {
+            flex: 1;
+            display: flex;
+            min-height: 0;
+            -webkit-app-region: no-drag;
+        }
+
+        /* ==============================
+           LEFT RAIL — PRESENCE
+           ============================== */
+        .rail {
+            width: 300px;
+            flex: none;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            padding: 20px 20px 14px;
+            border-right: 1px solid var(--line);
+            background: linear-gradient(180deg, rgba(255, 255, 255, 0.015), rgba(255, 255, 255, 0) 140px), var(--bg-1);
+            overflow-y: auto;
+        }
+
+        .state-readout {
+            text-align: center;
+            padding: 8px 0 2px;
+        }
+
+        .state-word {
+            font-family: var(--font-display);
+            font-size: 19px;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            color: var(--state);
+            transition: color 0.35s ease;
+        }
+
+        .state-desc {
+            margin: 5px auto 0;
+            max-width: 212px;
+            font-size: 11.5px;
+            line-height: 1.55;
+            color: var(--text-3);
+        }
+
+        .waveform {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            height: 46px;
+            padding: 0 10px;
+            border-radius: 10px;
+            background: rgba(0, 0, 0, 0.30);
+            border: 1px solid var(--line);
+        }
+
+        .wf-bar {
+            flex: 1;
+            min-width: 1.5px;
+            height: 8%;
+            border-radius: 2px;
+            background: var(--state);
+            opacity: 0.85;
+            transition: height 0.1s linear, background 0.35s ease;
+        }
+
+        .section-label {
+            font-family: var(--font-mono);
+            font-size: 9px;
+            font-weight: 500;
+            letter-spacing: 0.24em;
+            text-transform: uppercase;
+            color: var(--text-3);
+            margin-top: 3px;
+        }
+
+        .telemetry {
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+        }
+
+        .t-row {
+            display: grid;
+            grid-template-columns: 54px 1fr 40px;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .t-name {
+            font-size: 11px;
+            color: var(--text-2);
+        }
+
+        .t-bar {
+            position: relative;
+            height: 3px;
+            border-radius: 2px;
+            background: rgba(255, 255, 255, 0.07);
+            overflow: hidden;
+        }
+
+        .t-bar i {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            width: 0%;
+            border-radius: 2px;
+            background: var(--state);
+            opacity: 0.85;
+            transition: width 0.35s ease, background 0.35s ease;
+        }
+
+        .t-val {
+            font-family: var(--font-mono);
+            font-size: 10.5px;
+            color: var(--text-2);
+            text-align: right;
+        }
+
+        .engines {
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+        }
+
+        .e-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 10px;
+        }
+
+        .e-name {
+            font-size: 11px;
+            color: var(--text-3);
+        }
+
+        .e-val {
+            font-family: var(--font-mono);
+            font-size: 10.5px;
+            color: var(--text-2);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .mic-action {
+            margin-top: auto;
             display: flex;
             align-items: center;
             justify-content: center;
-            gap: 8px;
-            transition: all 0.2s ease;
-            -webkit-app-region: no-drag;
+            gap: 9px;
+            padding: 11px 12px;
+            border-radius: 11px;
+            background: var(--state-soft);
+            border: 1px solid var(--state-border);
+            color: var(--state);
+            font-family: var(--font-display);
+            font-size: 11.5px;
+            font-weight: 600;
+            letter-spacing: 0.09em;
+            cursor: pointer;
+            transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.1s ease;
         }
 
-        .btn-mic-action:hover {
-            background: rgba(0, 240, 255, 0.2);
-            box-shadow: 0 0 12px rgba(0, 240, 255, 0.35);
+        .mic-action svg { width: 15px; height: 15px; }
+
+        .mic-action:hover {
+            border-color: var(--state);
+            box-shadow: 0 0 0 3px var(--state-soft);
         }
 
-        .btn-mic-action.active {
-            background: var(--neon-cyan);
-            color: #030712;
-            box-shadow: 0 0 18px var(--neon-cyan);
+        .mic-action:active { transform: scale(0.98); }
+
+        .mic-action.active {
+            background: var(--state);
+            border-color: var(--state);
+            color: #0a0c10;
+            box-shadow: 0 4px 20px var(--state-glow);
         }
 
-        /* Right Console & Dialogue Stream */
-        .terminal-console {
-            background: var(--panel-bg);
-            border: 1px solid var(--panel-border);
-            border-radius: 10px;
-            padding: 16px;
+        .hotkeys {
             display: flex;
             flex-direction: column;
-            min-height: 0;
-            -webkit-app-region: no-drag;
+            gap: 7px;
+            padding-top: 13px;
+            border-top: 1px solid var(--line);
         }
 
-        .dialogue-history {
+        .hk-row {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            font-size: 10.5px;
+            color: var(--text-3);
+        }
+
+        .hk-row kbd { min-width: 52px; text-align: center; }
+
+        /* ==============================
+           CONVERSATION
+           ============================== */
+        .conversation {
             flex: 1;
-            overflow-y: auto;
+            min-width: 0;
+            min-height: 0;
             display: flex;
             flex-direction: column;
-            gap: 12px;
-            padding-right: 8px;
-            font-size: 0.85rem;
+            background: radial-gradient(110% 70% at 50% -10%, rgba(255, 255, 255, 0.018), transparent 60%);
+        }
+
+        .conv-scroll {
+            flex: 1;
             min-height: 0;
+            overflow-y: auto;
+            padding: 24px 28px 10px;
         }
 
-        .dialogue-history::-webkit-scrollbar {
-            width: 5px;
-        }
-        .dialogue-history::-webkit-scrollbar-thumb {
-            background: rgba(0, 240, 255, 0.3);
-            border-radius: 4px;
+        .conv-inner {
+            max-width: 780px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
         }
 
-        .msg-box {
-            padding: 12px 14px;
-            border-radius: 6px;
-            line-height: 1.55;
-            word-wrap: break-word;
+        .history {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
         }
+
+        .history:empty { display: none; }
+
+        .msg-row {
+            display: flex;
+            animation: msgIn 0.22s ease;
+        }
+
+        @keyframes msgIn {
+            from { opacity: 0; transform: translateY(7px); }
+            to { opacity: 1; transform: none; }
+        }
+
+        .is-archived { opacity: 0.72; }
+
+        .msg-row-user { justify-content: flex-end; }
+        .msg-row-user.is-empty { display: none; }
 
         .msg-user {
-            background: rgba(255, 255, 255, 0.03);
-            border-left: 3px solid #94A3B8;
-            color: #CBD5E1;
+            max-width: 70%;
+            padding: 9px 13px;
+            border-radius: 13px;
+            background: rgba(255, 255, 255, 0.045);
+            border: 1px solid rgba(255, 255, 255, 0.06);
         }
 
-        .msg-leo {
-            background: rgba(0, 240, 255, 0.05);
-            border-left: 3px solid var(--neon-cyan);
-            color: #F8FAFC;
+        .msg-meta {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 3px;
+            font-family: var(--font-mono);
+            font-size: 9px;
+            font-weight: 500;
+            letter-spacing: 0.18em;
+            text-transform: uppercase;
         }
 
-        .msg-tag {
-            font-size: 0.65rem;
-            font-weight: 700;
-            letter-spacing: 1.5px;
-            margin-bottom: 4px;
-            display: block;
+        .msg-row-user .msg-meta { justify-content: flex-end; }
+
+        .msg-who { color: var(--text-3); }
+        .msg-row-leo .msg-who { color: var(--state); transition: color 0.35s ease; }
+
+        .msg-time { color: rgba(255, 255, 255, 0.22); }
+
+        .msg-body {
+            user-select: text;
+            -webkit-user-select: text;
+            font-size: 13.5px;
+            line-height: 1.65;
+            color: #dfe3ec;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            overflow-wrap: anywhere;
         }
 
-        .msg-user .msg-tag { color: #94A3B8; }
-        .msg-leo .msg-tag { color: var(--neon-cyan); }
+        .msg-user .msg-body { color: var(--text-1); }
+
+        .msg-row-leo { gap: 11px; }
+
+        .msg-avatar {
+            flex: none;
+            width: 28px;
+            height: 28px;
+            margin-top: 1px;
+            display: grid;
+            place-items: center;
+            border-radius: 9px;
+            background: var(--bg-2);
+            border: 1px solid var(--line-2);
+            color: var(--state);
+            transition: color 0.35s ease;
+        }
+
+        .msg-avatar svg { width: 15px; height: 15px; }
+
+        .msg-leo { flex: 1; min-width: 0; }
+
+        .tool-chip {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: max-content;
+            max-width: 100%;
+            margin: 5px 0;
+            padding: 5px 10px;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.035);
+            border: 1px solid var(--line);
+            font-family: var(--font-mono);
+            font-size: 10.5px;
+            color: var(--text-2);
+        }
+
+        .tool-chip-icon {
+            display: grid;
+            place-items: center;
+            color: var(--state);
+        }
+
+        .tool-chip-icon svg { width: 12.5px; height: 12.5px; }
 
         .streaming-cursor {
             display: inline-block;
             width: 7px;
             height: 14px;
-            background: var(--neon-cyan);
             margin-left: 4px;
-            vertical-align: middle;
-            animation: cursorBlink 0.8s infinite;
+            border-radius: 2px;
+            vertical-align: -2px;
+            background: var(--state);
+            animation: blink 1s steps(1, end) infinite;
         }
 
-        @keyframes cursorBlink {
-            0%, 50% { opacity: 1; }
-            51%, 100% { opacity: 0; }
+        @keyframes blink {
+            0%, 55% { opacity: 1; }
+            56%, 100% { opacity: 0; }
         }
 
-        /* Command Input Form */
-        .terminal-input-bar {
+        /* ==============================
+           EMPTY STATE SUGGESTIONS
+           ============================== */
+        .suggestions { padding-top: 2px; }
+        .suggestions.is-hidden { display: none; }
+
+        .suggestions-label {
+            font-family: var(--font-mono);
+            font-size: 9px;
+            letter-spacing: 0.24em;
+            text-transform: uppercase;
+            color: var(--text-3);
+            margin-bottom: 9px;
+        }
+
+        .suggestions-row {
             display: flex;
-            gap: 10px;
-            margin-top: 12px;
+            flex-wrap: wrap;
+            gap: 8px;
         }
 
-        .terminal-input {
-            flex: 1;
-            background: rgba(3, 7, 18, 0.85);
-            border: 1px solid var(--border-cyan);
-            border-radius: 6px;
-            padding: 10px 14px;
-            color: #FFF;
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.82rem;
-            outline: none;
-            transition: border-color 0.2s, box-shadow 0.2s;
-        }
-
-        .terminal-input:focus {
-            border-color: var(--neon-cyan);
-            box-shadow: 0 0 10px rgba(0, 240, 255, 0.25);
-        }
-
-        .btn-send {
-            background: rgba(0, 240, 255, 0.15);
-            border: 1px solid var(--border-cyan);
-            color: var(--neon-cyan);
-            font-family: 'Orbitron', sans-serif;
-            font-size: 0.75rem;
-            font-weight: 700;
-            padding: 0 20px;
-            border-radius: 6px;
+        .chip {
+            padding: 7px 13px;
+            border-radius: 999px;
+            background: var(--bg-1);
+            border: 1px solid var(--line-2);
+            color: var(--text-2);
+            font-family: var(--font-body);
+            font-size: 12px;
+            font-weight: 500;
             cursor: pointer;
-            transition: all 0.2s ease;
+            transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
         }
 
-        .btn-send:hover {
-            background: #00F0FF;
-            color: #030712;
-            box-shadow: 0 0 12px var(--neon-cyan);
+        .chip:hover {
+            color: var(--text-1);
+            background: var(--bg-2);
+            border-color: rgba(255, 255, 255, 0.22);
+            transform: translateY(-1px);
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+        }
+
+        .chip:active { transform: translateY(0); }
+
+        /* ==============================
+           COMPOSER
+           ============================== */
+        .composer-zone { padding: 8px 28px 18px; }
+
+        .composer {
+            max-width: 780px;
+            margin: 0 auto;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 8px 8px 16px;
+            border-radius: 14px;
+            background: var(--bg-1);
+            border: 1px solid var(--line-2);
+            transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+        }
+
+        .composer:focus-within {
+            border-color: var(--state-border);
+            box-shadow: 0 0 0 3px var(--state-soft);
+            background: var(--bg-2);
+        }
+
+        .composer-input {
+            flex: 1;
+            height: 34px;
+            background: none;
+            border: none;
+            outline: none;
+            color: var(--text-1);
+            font-family: var(--font-body);
+            font-size: 13.5px;
+        }
+
+        .composer-input::placeholder { color: var(--text-3); }
+
+        .send-btn {
+            flex: none;
+            width: 35px;
+            height: 35px;
+            display: grid;
+            place-items: center;
+            border: none;
+            border-radius: 10px;
+            background: var(--bg-3);
+            color: var(--text-3);
+            cursor: pointer;
+            transition: background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.1s ease;
+        }
+
+        .send-btn svg { width: 15px; height: 15px; }
+
+        .composer.has-value .send-btn {
+            background: var(--state);
+            color: #0a0c10;
+            box-shadow: 0 3px 14px var(--state-glow);
+        }
+
+        .send-btn:hover { transform: translateY(-1px); }
+        .composer.has-value .send-btn:hover { transform: translateY(-1px) scale(1.04); }
+        .send-btn:active { transform: scale(0.94); }
+
+        /* ==============================
+           SCROLLBARS
+           ============================== */
+        .conv-scroll::-webkit-scrollbar,
+        .rail::-webkit-scrollbar { width: 8px; }
+
+        .conv-scroll::-webkit-scrollbar-thumb,
+        .rail::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.10);
+            border-radius: 8px;
+            border: 2px solid transparent;
+            background-clip: padding-box;
+        }
+
+        .conv-scroll::-webkit-scrollbar-thumb:hover,
+        .rail::-webkit-scrollbar-thumb:hover {
+            background-color: rgba(255, 255, 255, 0.18);
+        }
+
+        .conv-scroll::-webkit-scrollbar-track,
+        .rail::-webkit-scrollbar-track { background: transparent; }
+
+        /* ==============================
+           RESPONSIVE GUARDS
+           ============================== */
+        @media (max-width: 1180px) {
+            .btn-ghost-label { display: none; }
+            .btn-ghost { padding: 7px 10px; }
+        }
+
+        @media (max-width: 1050px) {
+            .topbar-hint { display: none; }
+        }
+
+        @media (max-width: 920px) {
+            .rail { display: none; }
+        }
+
+        @media (max-width: 640px) {
+            .msg-user { max-width: 86%; }
+            .conv-scroll { padding: 18px 16px 8px; }
+            .composer-zone { padding: 6px 16px 14px; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+            }
         }
     </style>
 </head>
 <body>
 
-    <!-- MAIN HUD CONTAINER (Default: 150px x 150px Floating Logo) -->
     <div class="hud-card" id="hud-card">
 
-        <!-- 3D GYROSCOPIC REACTOR CORE -->
-        <div class="hud-stage-3d standby-mode" id="hud-stage" title="Press F8 to Toggle Maximized Terminal">
-            <div class="sphere-container">
-
-                <div class="layer-flat">
-                    <svg viewBox="-20 -20 540 540" style="width: 100%; height: 100%; overflow: visible;">
-                        <defs>
-                            <filter id="neonGlowCyan" x="-40%" y="-40%" width="180%" height="180%">
-                                <feGaussianBlur stdDeviation="5" result="blur" />
-                                <feMerge>
-                                    <feMergeNode in="blur" />
-                                    <feMergeNode in="SourceGraphic" />
-                                </feMerge>
-                            </filter>
-                        </defs>
-
-                        <!-- Outer Scales -->
-                        <circle cx="250" cy="250" r="230" fill="none" stroke="rgba(0, 240, 255, 0.4)" stroke-width="2.5" />
-                        <circle cx="250" cy="250" r="220" fill="none" stroke="#00F0FF" stroke-width="3" stroke-dasharray="2 12" 
-                                style="transform-origin: 250px 250px; animation: spinCW 30s linear infinite;" opacity="0.9" />
-
-                        <!-- Outer Hex Grid -->
-                        <polygon points="250,70 405,160 405,340 250,430 95,340 95,160" 
-                                 fill="none" stroke="rgba(0, 240, 255, 0.6)" stroke-width="2.5" stroke-dasharray="20 10 60 10" 
-                                 style="transform-origin: 250px 250px; animation: spinCCW 18s linear infinite;" />
-
-                        <!-- Cyan Primary Triangle -->
-                        <polygon points="250,150 336.6,300 163.4,300" 
-                                 fill="rgba(0, 240, 255, 0.1)" stroke="#00F0FF" stroke-width="4" stroke-dasharray="120 30"
-                                 style="transform-origin: 250px 250px; animation: spinCW 7s linear infinite;" filter="url(#neonGlowCyan)" />
-
-                        <!-- Inner Gold Counter-Rotating Triangle -->
-                        <polygon points="250,320 180.7,200 319.3,200" 
-                                 fill="none" stroke="#FFD700" stroke-width="3.5" stroke-dasharray="60 20"
-                                 style="transform-origin: 250px 240px; animation: spinCCW 4s linear infinite;" />
-
-                        <!-- Central Core Node -->
-                        <circle cx="250" cy="250" r="18" fill="#FFD700" class="central-core" 
-                                style="transform-origin: 250px 250px; animation: pulseGlow 1.8s ease-in-out infinite;" />
-                        <circle cx="250" cy="250" r="8" fill="#FFFFFF" />
-                    </svg>
-                </div>
-
-                <!-- Gyro Y Ring -->
-                <div class="layer-gyro-y">
-                    <svg viewBox="-20 -20 540 540" style="width: 100%; height: 100%; overflow: visible;">
-                        <circle cx="250" cy="250" r="210" fill="none" stroke="#00F0FF" stroke-width="5" stroke-dasharray="140 30 40 30" filter="url(#neonGlowCyan)" />
-                    </svg>
-                </div>
-
-                <!-- Gyro X Ring -->
-                <div class="layer-gyro-x">
-                    <svg viewBox="-20 -20 540 540" style="width: 100%; height: 100%; overflow: visible;">
-                        <circle cx="250" cy="250" r="185" fill="none" stroke="#FFD700" stroke-width="5" stroke-dasharray="80 20 120 20" />
-                    </svg>
-                </div>
-
-            </div>
+        <div class="stage standby-mode" id="hud-stage" title="Press F8 to toggle the terminal">
+            <svg class="orb" viewBox="0 0 240 240" aria-hidden="true">
+                <defs>
+                    <radialGradient id="leoCoreGrad" cx="50%" cy="50%" r="50%">
+                        <stop offset="0%" class="leo-core-stop-a"/>
+                        <stop offset="55%" class="leo-core-stop-b"/>
+                        <stop offset="100%" stop-color="rgba(0,0,0,0)"/>
+                    </radialGradient>
+                </defs>
+                <circle class="orb-ticks" cx="120" cy="120" r="112"/>
+                <g class="orb-arc orb-arc-a">
+                    <circle cx="120" cy="120" r="96"/>
+                </g>
+                <g class="orb-arc orb-arc-b">
+                    <circle cx="120" cy="120" r="79"/>
+                </g>
+                <circle class="orb-wave orb-wave-1" cx="120" cy="120" r="52"/>
+                <circle class="orb-wave orb-wave-2" cx="120" cy="120" r="52"/>
+                <circle class="orb-core-glow" cx="120" cy="120" r="46" fill="url(#leoCoreGrad)"/>
+                <circle class="orb-core" cx="120" cy="120" r="9"/>
+            </svg>
         </div>
 
-        <!-- Floating Status Label (Visible only in Base 150x150 Mode) -->
         <div class="status-label" id="hud-status-text">STANDBY</div>
 
-        <!-- MAXIMIZED HUD TERMINAL PANEL (Toggled via F8 Hotkey) -->
         <div class="terminal-panel" id="terminal-panel">
-            
-            <!-- Terminal Header -->
-            <div class="terminal-header">
-                <div class="header-title-box">
-                    <span class="header-title">L.E.O. ORCHESTRATOR 2.5</span>
-                    <span class="status-pill" id="terminal-status-pill">STANDBY</span>
+            <div class="state-glow"></div>
+
+            <header class="topbar">
+                <div class="topbar-left">
+                    <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="41 15.7" stroke-linecap="round"/>
+                        <circle cx="12" cy="12" r="3" fill="currentColor"/>
+                    </svg>
+                    <span class="brand-name">L.E.O.</span>
+                    <span class="brand-sub">Orchestrator</span>
+                    <span class="status-pill" id="terminal-status-pill">
+                        <span class="pill-dot"></span>
+                        <span id="status-pill-text">STANDBY</span>
+                    </span>
                 </div>
-                <div class="header-controls">
-                    <button class="btn-ctrl btn-vision" id="btn-screen-vision" title="Capture screen via MSS and analyze with Gemini 3.8 Flash">
-                        <span>👁️</span> ANALYZE SCREEN
+                <div class="topbar-right">
+                    <button class="btn-ghost" id="btn-screen-vision" title="Capture the screen and analyze it with Gemini">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/>
+                            <circle cx="12" cy="12" r="3"/>
+                        </svg>
+                        <span class="btn-ghost-label">Analyze Screen</span>
                     </button>
-                    <span class="key-hint"><kbd>Right Alt</kbd> PTT/Interrupt</span>
-                    <span class="key-hint"><kbd>F8</kbd> Toggle HUD</span>
-                    <button class="btn-ctrl" id="btn-toggle-hud" title="Minimize back to Floating Logo">&#x2921; Min</button>
-                </div>
-            </div>
-
-            <!-- Terminal Grid Body -->
-            <div class="terminal-grid">
-                
-                <!-- Left Sidebar -->
-                <div class="terminal-sidebar" id="terminal-sidebar">
-                    <!-- 3D Gyro will be docked here when expanded -->
-
-                    <!-- Live Audio Spectrum Visualizer -->
-                    <div class="spectrum-container" id="spectrum-bars">
-                        <div class="spectrum-bar"></div><div class="spectrum-bar"></div>
-                        <div class="spectrum-bar"></div><div class="spectrum-bar"></div>
-                        <div class="spectrum-bar"></div><div class="spectrum-bar"></div>
-                        <div class="spectrum-bar"></div><div class="spectrum-bar"></div>
-                        <div class="spectrum-bar"></div><div class="spectrum-bar"></div>
-                        <div class="spectrum-bar"></div><div class="spectrum-bar"></div>
-                    </div>
-
-                    <div class="telemetry-list">
-                        <div class="telemetry-row"><span>STATUS:</span> <span class="val" id="t-status">STANDBY</span></div>
-                        <div class="telemetry-row"><span>AI ENGINE:</span> <span class="val">Groq LPU (gpt-oss)</span></div>
-                        <div class="telemetry-row"><span>VISION:</span> <span class="val" style="color:var(--neon-gold)">Gemini 3.8 Flash</span></div>
-                        <div class="telemetry-row"><span>CPU / RAM:</span> <span class="val" id="t-telemetry">-- / --</span></div>
-                    </div>
-
-                    <button class="btn-mic-action" id="btn-mic" title="Trigger Push-to-Talk or Interrupt Speech">
-                        <span>🎙️</span> <span id="mic-btn-label">HOLD ALT / CLICK</span>
+                    <span class="topbar-hint"><kbd>Right Alt</kbd> Talk · Interrupt</span>
+                    <button class="btn-icon" id="btn-toggle-hud" title="Collapse to floating widget — F8">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="m9 9-4 4 4 4"/>
+                            <path d="m15 9 4 4-4 4"/>
+                        </svg>
                     </button>
                 </div>
+            </header>
 
-                <!-- Right Dialogue & Logs Console -->
-                <div class="terminal-console">
-                    <div class="dialogue-history" id="dialogue-history">
-                        <div class="msg-box msg-user">
-                            <span class="msg-tag">USER</span>
-                            <div id="user-display">System online. Standing by...</div>
+            <div class="layout">
+
+                <aside class="rail" id="terminal-sidebar">
+                    <div class="state-readout">
+                        <div class="state-word" id="rail-state-word">Standby</div>
+                        <div class="state-desc" id="rail-state-desc">Idle. Type a command below, or hold Right Alt to talk.</div>
+                    </div>
+
+                    <div class="waveform" id="spectrum-bars">
+                        <i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i>
+                        <i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i>
+                        <i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i>
+                        <i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i>
+                        <i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i>
+                        <i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i>
+                        <i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i><i class="wf-bar"></i>
+                    </div>
+
+                    <div class="section-label">System</div>
+                    <div class="telemetry">
+                        <div class="t-row">
+                            <span class="t-name">CPU</span>
+                            <span class="t-bar"><i id="t-cpu-bar"></i></span>
+                            <span class="t-val" id="t-cpu">—</span>
                         </div>
-                        <div class="msg-box msg-leo">
-                            <span class="msg-tag">L.E.O.</span>
-                            <div id="leo-display">Dual-engine pipeline active with Groq streaming and Gemini 3.8 Flash vision. Ready.</div>
+                        <div class="t-row">
+                            <span class="t-name">Memory</span>
+                            <span class="t-bar"><i id="t-ram-bar"></i></span>
+                            <span class="t-val" id="t-ram">—</span>
+                        </div>
+                        <div class="t-row">
+                            <span class="t-name">Power</span>
+                            <span class="t-bar"><i id="t-bat-bar"></i></span>
+                            <span class="t-val" id="t-bat">—</span>
                         </div>
                     </div>
 
-                    <form class="terminal-input-bar" id="command-form">
-                        <input type="text" class="terminal-input" id="command-input" placeholder="Type command, question, or 'What is on my screen?'..." autocomplete="off" />
-                        <button type="submit" class="btn-send">SEND</button>
-                    </form>
-                </div>
+                    <div class="section-label">Engines</div>
+                    <div class="engines">
+                        <div class="e-row">
+                            <span class="e-name">Language</span>
+                            <span class="e-val" id="t-groq">gpt-oss-120b</span>
+                        </div>
+                        <div class="e-row">
+                            <span class="e-name">Vision</span>
+                            <span class="e-val" id="t-gemini">gemini-3.8-flash</span>
+                        </div>
+                    </div>
+
+                    <button class="mic-action" id="btn-mic" title="Push-to-Talk — hold Right Alt, or click">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="9" y="3" width="6" height="11" rx="3"/>
+                            <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/>
+                            <path d="M12 18v3"/>
+                        </svg>
+                        <span id="mic-btn-label">Hold Alt / Click</span>
+                    </button>
+
+                    <div class="hotkeys">
+                        <div class="hk-row"><kbd>F8</kbd><span>Collapse HUD</span></div>
+                        <div class="hk-row"><kbd>Right Alt</kbd><span>Talk · Interrupt</span></div>
+                    </div>
+                </aside>
+
+                <main class="conversation">
+                    <div class="conv-scroll" id="dialogue-history">
+                        <div class="conv-inner">
+                            <div class="history" id="history-archived"></div>
+
+                            <div class="msg-row msg-row-user is-empty" id="user-row">
+                                <div class="msg-user">
+                                    <div class="msg-meta">
+                                        <span class="msg-who">You</span>
+                                        <span class="msg-time" id="user-time"></span>
+                                    </div>
+                                    <div class="msg-body" id="user-display">System online. Standing by...</div>
+                                </div>
+                            </div>
+
+                            <div class="msg-row msg-row-leo" id="leo-row">
+                                <div class="msg-avatar" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24">
+                                        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="41 15.7" stroke-linecap="round"/>
+                                        <circle cx="12" cy="12" r="3" fill="currentColor"/>
+                                    </svg>
+                                </div>
+                                <div class="msg-leo">
+                                    <div class="msg-meta">
+                                        <span class="msg-who">L.E.O.</span>
+                                        <span class="msg-time" id="leo-time"></span>
+                                    </div>
+                                    <div class="msg-body" id="leo-display">Dual-engine pipeline active — Groq streaming and Gemini vision are ready. How can I help?</div>
+                                </div>
+                            </div>
+
+                            <div class="suggestions" id="suggestions">
+                                <div class="suggestions-label">Try saying</div>
+                                <div class="suggestions-row">
+                                    <button class="chip" data-cmd="What is on my screen?">What is on my screen?</button>
+                                    <button class="chip" data-cmd="Open Notepad">Open Notepad</button>
+                                    <button class="chip" data-cmd="Set volume to 40%">Set volume to 40%</button>
+                                    <button class="chip" data-cmd="Play lo-fi on Spotify">Play lo-fi on Spotify</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="composer-zone">
+                        <form class="composer" id="command-form">
+                            <input class="composer-input" id="command-input" type="text" placeholder="Message L.E.O. — ask anything or give a command" autocomplete="off" />
+                            <button type="submit" class="send-btn" id="btn-send" title="Send command">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M12 19V5"/>
+                                    <path d="m5 12 7-7 7 7"/>
+                                </svg>
+                            </button>
+                        </form>
+                    </div>
+                </main>
 
             </div>
         </div>
 
     </div>
 
-    <!-- CLIENT LOGIC: SSE STREAMING, STATE MACHINE, F8 TOGGLE, PTT INTERRUPT -->
     <script>
         const hudCard = document.getElementById('hud-card');
         const hudStage = document.getElementById('hud-stage');
         const hudStatusText = document.getElementById('hud-status-text');
         const terminalStatusPill = document.getElementById('terminal-status-pill');
-        const tStatus = document.getElementById('t-status');
-        const tTelemetry = document.getElementById('t-telemetry');
+        const statusPillText = document.getElementById('status-pill-text');
+        const railStateWord = document.getElementById('rail-state-word');
+        const railStateDesc = document.getElementById('rail-state-desc');
+        const tCpu = document.getElementById('t-cpu');
+        const tRam = document.getElementById('t-ram');
+        const tBat = document.getElementById('t-bat');
+        const tCpuBar = document.getElementById('t-cpu-bar');
+        const tRamBar = document.getElementById('t-ram-bar');
+        const tBatBar = document.getElementById('t-bat-bar');
+        const tGroq = document.getElementById('t-groq');
+        const tGemini = document.getElementById('t-gemini');
         const userDisplay = document.getElementById('user-display');
         const leoDisplay = document.getElementById('leo-display');
+        const userRow = document.getElementById('user-row');
+        const leoRow = document.getElementById('leo-row');
+        const userTime = document.getElementById('user-time');
+        const leoTime = document.getElementById('leo-time');
+        const historyArchived = document.getElementById('history-archived');
+        const suggestions = document.getElementById('suggestions');
         const btnToggleHud = document.getElementById('btn-toggle-hud');
         const btnScreenVision = document.getElementById('btn-screen-vision');
         const btnMic = document.getElementById('btn-mic');
@@ -693,68 +1162,73 @@
         let isExpanded = false;
         let currentState = 'standby';
         let isStreaming = false;
+        let hasInteracted = false;
 
-        // =====================================================================
-        // 1. STATE MACHINE SYNCHRONIZATION (IDLE, LISTENING, PROCESSING, SPEAKING)
-        // =====================================================================
+        const STATE_META = {
+            standby: { label: 'STANDBY', word: 'Standby', desc: 'Idle. Type a command below, or hold Right Alt to talk.' },
+            listening: { label: 'LISTENING', word: 'Listening', desc: 'Capturing your voice. Release Right Alt when you are done.' },
+            thinking: { label: 'THINKING', word: 'Thinking', desc: 'Querying the Groq engine. One moment…' },
+            speaking: { label: 'SPEAKING', word: 'Speaking', desc: 'Tap Right Alt anytime to interrupt and talk.' }
+        };
+
         function applyState(state) {
             if (!state) state = 'standby';
-            state = state.toLowerCase().trim();
+            state = String(state).toLowerCase().trim();
             if (state === 'idle') state = 'standby';
             if (state === 'processing') state = 'thinking';
+            if (!STATE_META[state]) state = 'standby';
 
             currentState = state;
 
-            // Update 3D Stage Core Animation
+            hudCard.dataset.state = state;
+
             hudStage.classList.remove('standby-mode', 'listening-mode', 'thinking-mode', 'speaking-mode');
-            hudStage.classList.add(`${state}-mode`);
+            hudStage.classList.add(state + '-mode');
 
-            // Update Labels
-            const upper = state.toUpperCase();
-            if (hudStatusText) hudStatusText.innerText = upper;
-            if (terminalStatusPill) {
-                terminalStatusPill.innerText = upper;
-                terminalStatusPill.className = `status-pill ${state}`;
-            }
-            if (tStatus) tStatus.innerText = upper;
+            const meta = STATE_META[state];
+            hudStatusText.textContent = meta.label;
 
-            // Mic button styling
+            terminalStatusPill.className = 'status-pill is-' + state;
+            statusPillText.textContent = meta.label;
+
+            railStateWord.textContent = meta.word;
+            railStateDesc.textContent = meta.desc;
+
             if (btnMic) {
                 if (state === 'listening') {
                     btnMic.classList.add('active');
-                    micBtnLabel.innerText = 'LISTENING...';
+                    micBtnLabel.textContent = 'Listening…';
                 } else {
                     btnMic.classList.remove('active');
-                    micBtnLabel.innerText = 'HOLD ALT / CLICK';
+                    micBtnLabel.textContent = 'Hold Alt / Click';
                 }
             }
         }
 
-        window.setHudState = function(state) {
+        window.setHudState = function (state) {
             applyState(state);
         };
 
-        // =====================================================================
-        // 2. PHASE 1: GEOMETRY EXPAND/MINIMIZE (F8 TOGGLE)
-        // =====================================================================
         function applyExpandedState(expanded) {
             isExpanded = !!expanded;
 
             if (isExpanded) {
                 hudCard.classList.add('expanded');
-                // Dock 3D stage inside the left sidebar of the maximized view
                 const sidebar = document.getElementById('terminal-sidebar');
                 if (sidebar && !sidebar.contains(hudStage)) {
                     sidebar.insertBefore(hudStage, sidebar.firstChild);
                 }
             } else {
                 hudCard.classList.remove('expanded');
-                // Return 3D stage to center of the floating 150x150 logo card
                 if (hudCard.firstChild !== hudStage) {
                     hudCard.insertBefore(hudStage, hudCard.firstChild);
                 }
             }
         }
+
+        window.onBackendToggleExpand = function (expanded) {
+            applyExpandedState(expanded);
+        };
 
         async function toggleExpand(forceState = null) {
             const targetState = forceState !== null ? forceState : !isExpanded;
@@ -776,31 +1250,84 @@
             toggleExpand(false);
         });
 
-        window.onBackendToggleExpand = function(expanded) {
-            applyExpandedState(expanded);
-        };
+        function nowTime() {
+            return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        }
 
-        // =====================================================================
-        // 3. ZERO-LATENCY SSE TOKEN STREAMING (GROQ + VISION)
-        // =====================================================================
+        function scrollDown() {
+            dialogueHistory.scrollTop = dialogueHistory.scrollHeight;
+        }
+
+        function archiveExchange() {
+            if (!hasInteracted) {
+                hasInteracted = true;
+                return;
+            }
+            const uText = userDisplay.textContent.trim();
+            const lText = leoDisplay.textContent.trim();
+            if (!uText && !lText) return;
+
+            const uClone = userRow.cloneNode(true);
+            const lClone = leoRow.cloneNode(true);
+            [uClone, lClone].forEach(function (el) {
+                el.removeAttribute('id');
+                el.querySelectorAll('[id]').forEach(function (n) { n.removeAttribute('id'); });
+                const c = el.querySelector('.streaming-cursor');
+                if (c) c.remove();
+                el.classList.add('is-archived');
+            });
+            uClone.classList.remove('is-empty');
+
+            historyArchived.appendChild(uClone);
+            historyArchived.appendChild(lClone);
+        }
+
+        function hideSuggestions() {
+            if (suggestions) suggestions.classList.add('is-hidden');
+        }
+
+        function addToolChip(text) {
+            const chip = document.createElement('div');
+            chip.className = 'tool-chip';
+
+            const icon = document.createElement('span');
+            icon.className = 'tool-chip-icon';
+            icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 4 4-4 4"/><path d="M12 17h7"/></svg>';
+
+            const label = document.createElement('span');
+            label.textContent = text;
+
+            chip.appendChild(icon);
+            chip.appendChild(label);
+
+            const cursor = leoDisplay.querySelector('.streaming-cursor');
+            if (cursor) leoDisplay.insertBefore(chip, cursor);
+            else leoDisplay.appendChild(chip);
+        }
+
         async function executeCommandStream(prompt) {
             if (!prompt || isStreaming) return;
             isStreaming = true;
 
-            // Ensure terminal is expanded when user interacts
             if (!isExpanded) {
                 toggleExpand(true);
             }
 
-            // 1. Append user message
-            userDisplay.innerText = prompt;
-            leoDisplay.innerText = '';
+            archiveExchange();
+            hideSuggestions();
 
+            userRow.classList.remove('is-empty');
+            userDisplay.textContent = prompt;
+            userTime.textContent = nowTime();
+
+            leoDisplay.innerHTML = '';
             const cursor = document.createElement('span');
             cursor.className = 'streaming-cursor';
             leoDisplay.appendChild(cursor);
+            leoTime.textContent = nowTime();
 
             applyState('thinking');
+            scrollDown();
 
             try {
                 const response = await fetch('/stream_command', {
@@ -830,21 +1357,25 @@
                                 const event = JSON.parse(rawJson);
                                 if (event.type === 'token') {
                                     cursor.insertAdjacentText('beforebegin', event.data);
-                                    dialogueHistory.scrollTop = dialogueHistory.scrollHeight;
+                                    scrollDown();
                                 } else if (event.type === 'tool_start') {
-                                    cursor.insertAdjacentHTML('beforebegin', `\n[${event.data}]\n`);
-                                    dialogueHistory.scrollTop = dialogueHistory.scrollHeight;
+                                    addToolChip(event.data);
+                                    scrollDown();
+                                } else if (event.type === 'final') {
+                                    leoDisplay.textContent = event.data || '';
+                                    scrollDown();
                                 }
                             } catch (pe) {}
                         }
                     }
                 }
             } catch (err) {
-                cursor.insertAdjacentText('beforebegin', `\n[Stream Error: ${err.message}]`);
+                cursor.insertAdjacentText('beforebegin', 'Stream error: ' + err.message);
             } finally {
-                cursor.remove();
+                const c = leoDisplay.querySelector('.streaming-cursor');
+                if (c) c.remove();
                 isStreaming = false;
-                dialogueHistory.scrollTop = dialogueHistory.scrollHeight;
+                scrollDown();
             }
         }
 
@@ -853,23 +1384,29 @@
             const text = commandInput.value.trim();
             if (text) {
                 commandInput.value = '';
+                commandForm.classList.remove('has-value');
                 executeCommandStream(text);
             }
         });
 
-        // Multimodal Screen Vision Button
+        commandInput.addEventListener('input', () => {
+            commandForm.classList.toggle('has-value', commandInput.value.trim().length > 0);
+        });
+
         btnScreenVision.addEventListener('click', () => {
             executeCommandStream("What is on my screen?");
         });
 
-        // Mic Click Trigger
         btnMic.addEventListener('click', () => {
             executeCommandStream("What is on my screen?");
         });
 
-        // =====================================================================
-        // 4. IN-WINDOW HOTKEY LISTENERS (F8 & RIGHT ALT)
-        // =====================================================================
+        document.querySelectorAll('.chip').forEach((chip) => {
+            chip.addEventListener('click', () => {
+                executeCommandStream(chip.dataset.cmd);
+            });
+        });
+
         window.addEventListener('keydown', (e) => {
             if (e.key === 'F8' || e.code === 'F8') {
                 e.preventDefault();
@@ -877,9 +1414,6 @@
             }
         });
 
-        // =====================================================================
-        // 5. STATUS & HARDWARE TELEMETRY POLLING
-        // =====================================================================
         setInterval(async () => {
             if (isStreaming) return;
             try {
@@ -887,34 +1421,44 @@
                 if (!res.ok) return;
                 const data = await res.json();
                 if (data.state) applyState(data.state);
-                if (data.cpu !== undefined && data.ram !== undefined && tTelemetry) {
-                    tTelemetry.innerText = `${Math.round(data.cpu)}% / ${Math.round(data.ram)}%`;
+                if (data.cpu !== undefined && tCpu) {
+                    tCpu.textContent = Math.round(data.cpu) + '%';
+                    tCpuBar.style.width = Math.min(100, data.cpu) + '%';
                 }
+                if (data.ram !== undefined && tRam) {
+                    tRam.textContent = Math.round(data.ram) + '%';
+                    tRamBar.style.width = Math.min(100, data.ram) + '%';
+                }
+                if (data.battery !== undefined && tBat) {
+                    const plugged = data.plugged !== false;
+                    tBat.textContent = plugged ? 'AC' : Math.round(data.battery) + '%';
+                    tBatBar.style.width = (plugged ? 100 : Math.min(100, data.battery)) + '%';
+                }
+                if (data.groq_model && tGroq) tGroq.textContent = String(data.groq_model).replace(/^openai\//, '');
+                if (data.gemini_model && tGemini) tGemini.textContent = data.gemini_model;
             } catch (e) {}
         }, 300);
 
-        // Spectrum Equalizer Animation
-        function animateSpectrum(state) {
-            const bars = document.querySelectorAll('.spectrum-bar');
-            bars.forEach((b, i) => {
-                if (state === 'speaking') {
-                    b.style.height = `${20 + Math.random() * 80}%`;
-                } else if (state === 'listening') {
-                    b.style.height = `${15 + Math.sin(Date.now() / 200 + i) * 40 + 20}%`;
-                } else if (state === 'thinking') {
-                    b.style.height = `${25 + Math.sin(Date.now() / 150 + i) * 20}%`;
-                } else {
-                    b.style.height = '14%';
-                }
-            });
-        }
-        setInterval(() => {
-            if (currentState !== 'standby') animateSpectrum(currentState);
-        }, 120);
+        const wfBars = Array.from(document.querySelectorAll('.wf-bar'));
+        const wfLevels = wfBars.map(() => 8);
 
-        // Initialize Base View
+        setInterval(() => {
+            const st = currentState;
+            const t = Date.now() / 1000;
+            wfBars.forEach((b, i) => {
+                let target = 8;
+                if (st === 'speaking') target = 16 + Math.random() * 84;
+                else if (st === 'listening') target = 20 + Math.sin(t * 2.2 + i * 0.55) * 34 + Math.random() * 18;
+                else if (st === 'thinking') target = 14 + Math.sin(t * 1.3 + i * 0.4) * 11;
+                const ease = st === 'standby' ? 0.06 : 0.38;
+                wfLevels[i] += (target - wfLevels[i]) * ease;
+                b.style.height = Math.max(4, Math.min(100, wfLevels[i])) + '%';
+            });
+        }, 100);
+
         applyExpandedState(false);
         applyState('standby');
+        leoTime.textContent = nowTime();
     </script>
 </body>
 </html>
