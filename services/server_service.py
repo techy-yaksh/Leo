@@ -50,13 +50,118 @@ def set_window_instance(window: Any, default_coords: tuple[int, int] = (0, 0)) -
 
 
 # ============================================================================
-# PHASE 1.1 & 1.2: UI GEOMETRY TOGGLE (FLOATING LOGO <-> MAXIMIZED HUD)
+# PHASE 1.1 & 1.2: UI GEOMETRY TOGGLE (COLLAPSED PILL <-> MAXIMIZED HUD)
 # ============================================================================
+
+def _primary_screen_size() -> tuple[int, int]:
+    """Return the (width, height) of the primary monitor in logical pixels."""
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        # SM_CXSCREEN = 0, SM_CYSCREEN = 1 (primary monitor)
+        return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    except Exception:
+        return 1920, 1080  # sensible fallback
+
+
+def _collapsed_geometry() -> tuple[int, int]:
+    """Return the (x, y) top-left for the collapsed pill: top-centre of the screen."""
+    screen_w, _ = _primary_screen_size()
+    x = max(0, (screen_w - config.PILL_WIDTH) // 2)
+    y = max(0, config.PILL_TOP_MARGIN)
+    return x, y
+
+
+def _expanded_geometry() -> tuple[int, int]:
+    """Return the (x, y) top-left for the expanded interface: top-centred, directly beneath the pill."""
+    screen_w, _ = _primary_screen_size()
+    x = max(0, (screen_w - config.EXPANDED_WIDTH) // 2)
+    y = max(0, config.PILL_TOP_MARGIN)
+    return x, y
+
+
+def update_native_window_shape(window: Any, is_expanded: bool) -> None:
+    """
+    Physically carves the native Win32 window into a genuine stadium shape using SetWindowRgn:
+    - Collapsed: A perfect stadium/capsule where the corner ellipse diameter equals the physical height.
+      Completely eliminates rectangular window corners, edges, and borders at the OS level.
+    - Expanded: A clean rounded rectangle matching the drop-down interface.
+    """
+    if not window:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+        dwmapi = ctypes.windll.dwmapi
+
+        # Prototype setup
+        gdi32.CreateRoundRectRgn.argtypes = [
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int
+        ]
+        gdi32.CreateRoundRectRgn.restype = wintypes.HRGN
+        user32.SetWindowRgn.argtypes = [wintypes.HWND, wintypes.HRGN, wintypes.BOOL]
+        user32.SetWindowRgn.restype = ctypes.c_int
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowRect.restype = wintypes.BOOL
+        dwmapi.DwmSetWindowAttribute.argtypes = [
+            wintypes.HWND, wintypes.DWORD, wintypes.LPCVOID, wintypes.DWORD
+        ]
+        dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+
+        hwnd = None
+        if hasattr(window, 'native') and hasattr(window.native, 'Handle'):
+            hwnd = window.native.Handle.ToInt64()
+        elif hasattr(window, 'hwnd'):
+            hwnd = window.hwnd
+
+        if not hwnd:
+            return
+
+        # 1. Suppress Windows 11 DWM default rectangular frame and accent border
+        DWMWA_WINDOW_CORNER_PREFERENCE = 33
+        DWMWCP_DONOTROUND = wintypes.DWORD(1)
+        dwmapi.DwmSetWindowAttribute(
+            hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
+            ctypes.byref(DWMWCP_DONOTROUND), ctypes.sizeof(DWMWCP_DONOTROUND)
+        )
+        DWMWA_BORDER_COLOR = 34
+        DWMWA_COLOR_NONE = wintypes.DWORD(0xFFFFFFFE)
+        dwmapi.DwmSetWindowAttribute(
+            hwnd, DWMWA_BORDER_COLOR,
+            ctypes.byref(DWMWA_COLOR_NONE), ctypes.sizeof(DWMWA_COLOR_NONE)
+        )
+
+        # 2. Get exact physical window dimensions
+        rect = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return
+        phys_w = rect.right - rect.left
+        phys_h = rect.bottom - rect.top
+
+        if phys_w <= 0 or phys_h <= 0:
+            return
+
+        if not is_expanded:
+            # Semicircular ends: ellipse width & height = physical height (phys_w + 1 for GDI endpoint)
+            hrgn = gdi32.CreateRoundRectRgn(0, 0, phys_w + 1, phys_h + 1, phys_h, phys_h)
+        else:
+            # Expanded card: rounded rectangle with 32px corner diameter (16px radius)
+            hrgn = gdi32.CreateRoundRectRgn(0, 0, phys_w + 1, phys_h + 1, 32, 32)
+
+        if hrgn:
+            user32.SetWindowRgn(hwnd, hrgn, True)
+    except Exception as e:
+        print(f"[Native Window Region Error]: {e}")
+
+
 def toggle_ui_mode(force_state: Optional[bool] = None) -> bool:
     """
     Toggles the window geometry and visibility between:
-    - Base State: Small borderless floating HUD (150x150) in the corner.
-    - Maximized HUD: Expanded dark-tech terminal dashboard (1280x800).
+    - Base State: Compact horizontal pill (PILL_WIDTH x PILL_HEIGHT) at the top-centre.
+    - Expanded Interface: Conversational drop-down (EXPANDED_WIDTH x EXPANDED_HEIGHT),
+      opening directly beneath the pill anchor at top-centre.
     Called via global hotkey F8 or frontend button.
     """
     global window_instance, is_expanded, last_toggle_time, corner_coords
@@ -74,17 +179,26 @@ def toggle_ui_mode(force_state: Optional[bool] = None) -> bool:
         try:
             time.sleep(0.05)
             if is_expanded:
-                print("[UI Geometry] Expanding to Maximized HUD Terminal (1280x800)...")
-                # Expand window to full dashboard
-                window_instance.resize(1280, 800)
+                x, y = _expanded_geometry()
+                print(f"[UI Geometry] Expanding to Conversational Interface "
+                      f"({config.EXPANDED_WIDTH}x{config.EXPANDED_HEIGHT} @ {x},{y})...")
+                # Resize first (keeps top-left), then move to the top-centred position.
+                window_instance.resize(config.EXPANDED_WIDTH, config.EXPANDED_HEIGHT)
+                window_instance.move(x, y)
+                update_native_window_shape(window_instance, is_expanded=True)
                 # Notify frontend JS to display the terminal panel
                 window_instance.evaluate_js("window.onBackendToggleExpand && window.onBackendToggleExpand(true);")
             else:
-                print("[UI Geometry] Collapsing to Base Floating Logo (150x150)...")
-                # Collapse window back to mini 150x150 corner widget
-                window_instance.resize(150, 150)
-                # Notify frontend JS to display the floating logo view
+                x, y = _collapsed_geometry()
+                print(f"[UI Geometry] Collapsing to Top-Centre Pill "
+                      f"({config.PILL_WIDTH}x{config.PILL_HEIGHT} @ {x},{y})...")
+                # Resize first (keeps top-left), then move to the top-centre position.
+                window_instance.resize(config.PILL_WIDTH, config.PILL_HEIGHT)
+                window_instance.move(x, y)
+                update_native_window_shape(window_instance, is_expanded=False)
+                # Notify frontend JS to display the floating pill view
                 window_instance.evaluate_js("window.onBackendToggleExpand && window.onBackendToggleExpand(false);")
+            corner_coords = (x, y)
         except Exception as e:
             print(f"[UI Resize Error]: {e}")
 

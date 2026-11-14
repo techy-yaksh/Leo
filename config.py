@@ -68,3 +68,18 @@ WINDOW_MIN_SIZE: tuple[int, int] = (1024, 600)
 WINDOW_DEFAULT_SIZE: tuple[int, int] = (1440, 900)
 WINDOW_MAXIMIZED: bool = True
 WINDOW_TITLE: str = "L.E.O. ORCHESTRATOR // CYBERNETIC HUD"
+
+# ==============================================================================
+# COLLAPSED "DYNAMIC ISLAND" PILL GEOMETRY (Phase 1)
+# ==============================================================================
+# Actual pywebview window size while collapsed. The window must equal the
+# visible pill so that transparent areas outside the pill do not intercept
+# desktop clicks (click-through is handled in main.py via WM_NCHITTEST).
+PILL_WIDTH: int = 260
+PILL_HEIGHT: int = 44
+PILL_TOP_MARGIN: int = 14          # top-centre offset from the top of the primary display
+PILL_RADIUS: int = PILL_HEIGHT // 2  # capsule ends (fully rounded)
+
+# Expanded conversational interface (Phase 1 Dynamic Island drop-down).
+EXPANDED_WIDTH: int = 580
+EXPANDED_HEIGHT: int = 440

@@ -29,6 +29,7 @@
             --font-display: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif;
             --font-body: 'Inter', 'Segoe UI', system-ui, sans-serif;
             --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+            --pill-radius: 22px;
         }
 
         .hud-card[data-state="listening"] {
@@ -62,7 +63,7 @@
             width: 100vw;
             height: 100vh;
             overflow: hidden;
-            background: transparent;
+            background: transparent !important;
         }
 
         body {
@@ -79,7 +80,7 @@
         }
 
         /* ==============================
-           WINDOW SHELL
+           WINDOW SHELL (collapsed pill)
            ============================== */
         .hud-card {
             position: relative;
@@ -88,31 +89,39 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            border-radius: 20px;
-            background: radial-gradient(130% 130% at 50% 0%, #10131b 0%, #0b0d12 52%, #08090c 100%);
-            border: 1px solid var(--line-2);
-            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.60), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+            border-radius: var(--pill-radius, 22px);
+            /* Solid pitch-black pill surface (#000000). No gray tint, no gradient, no blur. */
+            background: #000000;
+            border: none;
+            box-shadow: none;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
             -webkit-app-region: drag;
             cursor: grab;
-            transition: border-color 0.25s ease;
+            overflow: hidden;
         }
 
         .hud-card:active { cursor: grabbing; }
-        .hud-card:hover { border-color: rgba(255, 255, 255, 0.17); }
 
         .hud-card.expanded {
             display: block;
-            border-radius: 0;
-            border: none;
+            border-radius: 16px;
+            border: 1px solid var(--line-2);
             background: var(--bg-0);
-            box-shadow: none;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.90);
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
             cursor: default;
+            overflow: hidden;
         }
 
         .hud-card.expanded:active { cursor: default; }
 
+        /* Collapsed pill never shows the expanded terminal panel. */
+        .hud-card:not(.expanded) .terminal-panel { display: none; }
+
         /* ==============================
-           ORB CORE
+           ORB CORE (expanded rail only)
            ============================== */
         .stage {
             width: 108px;
@@ -122,6 +131,9 @@
             align-items: center;
             justify-content: center;
         }
+
+        /* Hide the legacy orb while collapsed — the collapsed HUD is a bare pill. */
+        .hud-card:not(.expanded) .stage { display: none; }
 
         .stage .orb {
             width: 100%;
@@ -233,6 +245,184 @@
             opacity: 0.9;
             pointer-events: none;
             transition: color 0.3s ease;
+        }
+
+        /* The collapsed pill does not show a status text label. */
+        .hud-card:not(.expanded) .status-label { display: none; }
+
+        /* ==============================
+           COLLAPSED PILL — STATE INDICATOR
+           ============================== */
+        .pill-indicator {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            width: 100%;
+            height: 100%;
+            padding: 0 16px;
+            box-sizing: border-box;
+            background: #000000;
+            cursor: pointer;
+            -webkit-app-region: no-drag;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        .hud-card.expanded .pill-indicator {
+            display: none !important;
+        }
+
+        .pill-left {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex: none;
+            -webkit-app-region: drag;
+            cursor: grab;
+        }
+
+        .pill-left:active {
+            cursor: grabbing;
+        }
+
+        /* Soft left-edge accent that takes the state colour. */
+        .pill-accent {
+            width: 3px;
+            height: 15px;
+            border-radius: 2px;
+            background: var(--state);
+            box-shadow: 0 0 10px var(--state-glow);
+            transition: background 0.35s ease, box-shadow 0.35s ease, height 0.3s ease;
+            flex: none;
+        }
+
+        /* L.E.O. Identity label */
+        .pill-brand {
+            font-family: var(--font-display);
+            font-weight: 700;
+            font-size: 11px;
+            letter-spacing: 0.14em;
+            color: var(--text-1);
+            line-height: 1;
+            pointer-events: none;
+        }
+
+        .pill-center {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex: 1;
+            justify-content: center;
+            pointer-events: none;
+        }
+
+        .pill-dot {
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: var(--state);
+            box-shadow: 0 0 8px var(--state-glow);
+            transition: background 0.35s ease, box-shadow 0.35s ease;
+            flex: none;
+        }
+
+        .hud-card[data-state="listening"] .pill-dot,
+        .hud-card[data-state="thinking"] .pill-dot,
+        .hud-card[data-state="speaking"] .pill-dot {
+            animation: pulseDot 1.6s ease-in-out infinite;
+        }
+
+        .pill-state-text {
+            font-family: var(--font-display);
+            font-size: 9.5px;
+            font-weight: 600;
+            letter-spacing: 0.20em;
+            text-transform: uppercase;
+            color: var(--state);
+            transition: color 0.35s ease;
+            line-height: 1;
+        }
+
+        .pill-right {
+            display: flex;
+            align-items: center;
+            flex: none;
+            pointer-events: none;
+        }
+
+        /* Resting accent height is quieter; it grows a touch when active. */
+        .hud-card[data-state="listening"] .pill-accent,
+        .hud-card[data-state="thinking"] .pill-accent,
+        .hud-card[data-state="speaking"] .pill-accent { height: 19px; }
+
+        /* Five-bar micro waveform — restrained activity per state. */
+        .pill-wave {
+            display: flex;
+            align-items: center;
+            gap: 3px;
+            height: 18px;
+        }
+
+        .pill-wave i {
+            display: block;
+            width: 3px;
+            height: 5px;
+            border-radius: 2px;
+            background: var(--state);
+            opacity: 0.55;
+            transition: background 0.35s ease, height 0.28s ease, opacity 0.35s ease;
+        }
+
+        /* Idle: quiet, minimal bars. */
+        .hud-card[data-state="standby"] .pill-wave i {
+            height: 4px;
+            opacity: 0.30;
+            animation: pillIdlePulse 3.2s ease-in-out infinite;
+        }
+
+        /* Listening: subtle cyan, gentle waveform. */
+        .hud-card[data-state="listening"] .pill-wave i {
+            opacity: 0.85;
+            animation: pillListening 1.15s ease-in-out infinite;
+        }
+
+        /* Thinking: restrained amber activity. */
+        .hud-card[data-state="thinking"] .pill-wave i {
+            opacity: 0.75;
+            animation: pillThinking 1.7s ease-in-out infinite;
+        }
+
+        /* Speaking: warm accent, slightly livelier waveform. */
+        .hud-card[data-state="speaking"] .pill-wave i {
+            opacity: 0.92;
+            animation: pillSpeaking 0.9s ease-in-out infinite;
+        }
+
+        /* Stagger the bars so the motion reads as a wave, not a jump. */
+        .pill-wave i:nth-child(1) { animation-delay: 0s; }
+        .pill-wave i:nth-child(2) { animation-delay: 0.12s; }
+        .pill-wave i:nth-child(3) { animation-delay: 0.24s; }
+        .pill-wave i:nth-child(4) { animation-delay: 0.36s; }
+        .pill-wave i:nth-child(5) { animation-delay: 0.48s; }
+
+        @keyframes pillIdlePulse {
+            0%, 100% { height: 4px; opacity: 0.28; }
+            50% { height: 7px; opacity: 0.42; }
+        }
+
+        @keyframes pillListening {
+            0%, 100% { height: 5px; }
+            50% { height: 16px; }
+        }
+
+        @keyframes pillThinking {
+            0%, 100% { height: 5px; }
+            50% { height: 11px; }
+        }
+
+        @keyframes pillSpeaking {
+            0%, 100% { height: 5px; }
+            50% { height: 18px; }
         }
 
         /* ==============================
@@ -943,30 +1133,22 @@
 
     <div class="hud-card" id="hud-card">
 
-        <div class="stage standby-mode" id="hud-stage" title="Press F8 to toggle the terminal">
-            <svg class="orb" viewBox="0 0 240 240" aria-hidden="true">
-                <defs>
-                    <radialGradient id="leoCoreGrad" cx="50%" cy="50%" r="50%">
-                        <stop offset="0%" class="leo-core-stop-a"/>
-                        <stop offset="55%" class="leo-core-stop-b"/>
-                        <stop offset="100%" stop-color="rgba(0,0,0,0)"/>
-                    </radialGradient>
-                </defs>
-                <circle class="orb-ticks" cx="120" cy="120" r="112"/>
-                <g class="orb-arc orb-arc-a">
-                    <circle cx="120" cy="120" r="96"/>
-                </g>
-                <g class="orb-arc orb-arc-b">
-                    <circle cx="120" cy="120" r="79"/>
-                </g>
-                <circle class="orb-wave orb-wave-1" cx="120" cy="120" r="52"/>
-                <circle class="orb-wave orb-wave-2" cx="120" cy="120" r="52"/>
-                <circle class="orb-core-glow" cx="120" cy="120" r="46" fill="url(#leoCoreGrad)"/>
-                <circle class="orb-core" cx="120" cy="120" r="9"/>
-            </svg>
+        <!-- Collapsed state: Dynamic Island horizontal pill indicator -->
+        <div class="pill-indicator" id="pill-indicator" title="Click or press F8 to expand">
+            <div class="pill-left" title="Drag to reposition">
+                <span class="pill-accent"></span>
+                <span class="pill-brand">L.E.O.</span>
+            </div>
+            <div class="pill-center">
+                <span class="pill-dot"></span>
+                <span class="pill-state-text" id="hud-status-text">STANDBY</span>
+            </div>
+            <div class="pill-right">
+                <span class="pill-wave" id="pill-wave">
+                    <i></i><i></i><i></i><i></i><i></i>
+                </span>
+            </div>
         </div>
-
-        <div class="status-label" id="hud-status-text">STANDBY</div>
 
         <div class="terminal-panel" id="terminal-panel">
             <div class="state-glow"></div>
@@ -1005,6 +1187,29 @@
             <div class="layout">
 
                 <aside class="rail" id="terminal-sidebar">
+                    <div class="stage standby-mode" id="hud-stage" title="L.E.O. Neural Core">
+                        <svg class="orb" viewBox="0 0 240 240" aria-hidden="true">
+                            <defs>
+                                <radialGradient id="leoCoreGrad" cx="50%" cy="50%" r="50%">
+                                    <stop offset="0%" class="leo-core-stop-a"/>
+                                    <stop offset="55%" class="leo-core-stop-b"/>
+                                    <stop offset="100%" stop-color="rgba(0,0,0,0)"/>
+                                </radialGradient>
+                            </defs>
+                            <circle class="orb-ticks" cx="120" cy="120" r="112"/>
+                            <g class="orb-arc orb-arc-a">
+                                <circle cx="120" cy="120" r="96"/>
+                            </g>
+                            <g class="orb-arc orb-arc-b">
+                                <circle cx="120" cy="120" r="79"/>
+                            </g>
+                            <circle class="orb-wave orb-wave-1" cx="120" cy="120" r="52"/>
+                            <circle class="orb-wave orb-wave-2" cx="120" cy="120" r="52"/>
+                            <circle class="orb-core-glow" cx="120" cy="120" r="46" fill="url(#leoCoreGrad)"/>
+                            <circle class="orb-core" cx="120" cy="120" r="9"/>
+                        </svg>
+                    </div>
+
                     <div class="state-readout">
                         <div class="state-word" id="rail-state-word">Standby</div>
                         <div class="state-desc" id="rail-state-desc">Idle. Type a command below, or hold Right Alt to talk.</div>
@@ -1186,7 +1391,8 @@
             hudStage.classList.add(state + '-mode');
 
             const meta = STATE_META[state];
-            hudStatusText.textContent = meta.label;
+            // Update the collapsed pill's live state label
+            if (hudStatusText) hudStatusText.textContent = meta.label;
 
             terminalStatusPill.className = 'status-pill is-' + state;
             statusPillText.textContent = meta.label;
@@ -1214,15 +1420,8 @@
 
             if (isExpanded) {
                 hudCard.classList.add('expanded');
-                const sidebar = document.getElementById('terminal-sidebar');
-                if (sidebar && !sidebar.contains(hudStage)) {
-                    sidebar.insertBefore(hudStage, sidebar.firstChild);
-                }
             } else {
                 hudCard.classList.remove('expanded');
-                if (hudCard.firstChild !== hudStage) {
-                    hudCard.insertBefore(hudStage, hudCard.firstChild);
-                }
             }
         }
 
@@ -1249,6 +1448,16 @@
             e.stopPropagation();
             toggleExpand(false);
         });
+
+        // Click-to-expand on collapsed pill
+        const pillIndicator = document.getElementById('pill-indicator');
+        if (pillIndicator) {
+            pillIndicator.addEventListener('click', (e) => {
+                if (!isExpanded) {
+                    toggleExpand(true);
+                }
+            });
+        }
 
         function nowTime() {
             return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
