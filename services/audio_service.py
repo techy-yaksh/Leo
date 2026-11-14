@@ -15,6 +15,21 @@ an ordered gate so playback always follows the original sentence order, while
 generation races ahead to keep the playback queue fed. Fixed inter-segment
 sleeps were removed; a failed sentence is retried a bounded number of times
 with exponential backoff and never breaks sentence ordering or deadlocks.
+
+PHASE 2.0: INTERRUPTION RACE FIX
+==============================================================================
+The interrupt flag is re-checked immediately after acquiring the playback
+lock; a turn queued behind an interrupted response exits without clearing the
+flag or playing, so an explicit interruption is never resurrected by a pending
+speech request.
+
+PHASE 2.1: STREAMING SPEECH SESSIONS
+==============================================================================
+The pipeline core (_run_speech_pipeline) is now source-agnostic: it consumes
+phrases from a FIFO queue terminated by an explicit end-of-stream sentinel.
+speak() pre-fills the queue (one-shot, behavior unchanged); SpeechSession
+allows incremental feeding (feed()/end()/cancel()) for future LLM streaming.
+Synthesis concurrency is capped globally (not per turn) via a shared semaphore.
 """
 
 import os
@@ -70,6 +85,17 @@ TTS_GATE_TIMEOUT = 60.0
 TTS_QUEUE_POLL_INTERVAL = 0.02
 # Safety join timeout for worker threads during shutdown/cleanup.
 TTS_WORKER_JOIN_TIMEOUT = 10.0
+
+# ============================================================================
+# PHASE 2.1: STREAMING SPEECH SESSION INFRASTRUCTURE
+# ============================================================================
+# End-of-stream marker placed on a session's phrase queue by SpeechSession.end().
+_STREAM_END = object()
+
+# Global synthesis concurrency cap, shared by every speech turn (one-shot
+# speak() turns and SpeechSession instances), so at most
+# TTS_MAX_CONCURRENT_REQUESTS Edge-TTS requests are in flight system-wide.
+_SYNTHESIS_SEMAPHORE = threading.Semaphore(TTS_MAX_CONCURRENT_REQUESTS)
 
 
 def request_stop_audio() -> None:
@@ -218,16 +244,17 @@ def _synthesize_sentence(phrase: str, voice: str, out_path: str) -> bool:
     return False
 
 
-def _play_audio_file(file_path: str) -> bool:
+def _play_audio_file(file_path: str, abort_event: Optional[threading.Event] = None) -> bool:
     """
     PHASE 3.1 / PHASE 1: Play a single audio file chunk via pygame.
 
     Loads and plays back-to-back with no fixed delay (the previous chunk has
     already fully finished before this is called, so SDL's load() cancelling the
     prior track is harmless). Polls get_busy() at ~30 FPS and checks the global
-    stop_audio flag for instantaneous interruption. Returns True if the file
-    completed naturally, False if interrupted or it could not be played.
-    Guarantees temp-file cleanup and mixer resource release on every path.
+    stop_audio flag (plus an optional per-session abort event) for
+    instantaneous interruption. Returns True if the file completed naturally,
+    False if interrupted or it could not be played. Guarantees temp-file
+    cleanup and mixer resource release on every path.
     """
     global stop_audio
     if not os.path.exists(file_path):
@@ -237,14 +264,17 @@ def _play_audio_file(file_path: str) -> bool:
         print("[TTS Interrupted] stop_audio=True detected before loading audio. Aborting.")
         return False
 
+    def _halted() -> bool:
+        return stop_audio or (abort_event is not None and abort_event.is_set())
+
     try:
         pygame.mixer.music.load(file_path)
         pygame.mixer.music.play()
 
         # PHASE 3.3: Interrupt check loop
         while pygame.mixer.music.get_busy():
-            if stop_audio:
-                print("[TTS Interrupted] stop_audio=True detected while playing! Halting audio.")
+            if _halted():
+                print("[TTS Interrupted] stop/abort detected while playing! Halting audio.")
                 pygame.mixer.music.stop()
                 pygame.mixer.music.unload()
                 return False
@@ -259,120 +289,161 @@ def _play_audio_file(file_path: str) -> bool:
         _cleanup_temp_file(file_path)
 
 
-def _execute_speech_worker(clean_text: str, voice: str) -> None:
+def _run_speech_pipeline(
+    phrase_queue: "queue.Queue",
+    run_id: str,
+    voice: str,
+    fallback_text: Optional[str],
+    abort_event: Optional[threading.Event],
+    pool_size: int,
+) -> str:
     """
-    PHASE 3.1 / PHASE 1: Internal synchronous speech execution routine run
-    strictly inside its own dedicated background thread to prevent GUI
-    freezing. Continually inspects `stop_audio` to enable instant interruption.
+    PHASE 1 / PHASE 2.1: Shared speech pipeline core, executed strictly under
+    _playback_lock. Phrases arrive from phrase_queue in FIFO order; the stream
+    terminates with a _STREAM_END sentinel. A bounded pool synthesizes phrases
+    concurrently under the GLOBAL synthesis semaphore (at most
+    TTS_MAX_CONCURRENT_REQUESTS requests in flight system-wide) while the
+    ordered gate plays strictly in feed order. A temporarily empty queue is
+    never treated as end-of-stream — only the sentinel is.
 
-    PHASE 1 pipeline: a bounded pool of worker threads synthesizes sentences
-    concurrently (up to TTS_MAX_CONCURRENT_REQUESTS in flight), pushing results
-    into an ordered gate. The playback loop consumes the gate strictly in
-    original sentence order, so out-of-order generation can never reorder
-    speech. Failed sentences are retried with bounded exponential backoff and,
-    if they ultimately fail, skipped without breaking order or deadlocking.
+    Reused by:
+      - one-shot speak() turns (queue pre-filled, fallback_text set), and
+      - SpeechSession instances (incremental feeding, no offline fallback).
+
+    Returns one of: "completed", "interrupted", "fallback", "driver_failed",
+    "failed", "starved".
     """
-    global _window_instance, stop_audio
-
-    # Reset interrupt flag before starting new speech turn
-    reset_stop_audio()
+    def _aborted() -> bool:
+        return stop_audio or (abort_event is not None and abort_event.is_set())
 
     with _playback_lock:
-        print(f"\n[TTS Pipeline] Processing speech ({len(clean_text)} chars): \"{clean_text[:60]}...\"")
+        # PHASE 2.0: Re-check the interrupt flag now that this turn owns the
+        # playback lock. If the user interrupted while this request was queued
+        # behind an active response, exit without clearing the flag or starting
+        # playback (otherwise Leo would speak again after an explicit interrupt).
+        if stop_audio:
+            print("[TTS Pipeline] Pending interruption at turn start; skipping queued speech.")
+            return "interrupted"
+        if abort_event is not None and abort_event.is_set():
+            print("[TTS Pipeline] Turn already cancelled at start; skipping.")
+            return "interrupted"
 
-        # PHASE 2: State Machine transition to SPEAKING
-        state_machine.transition_to(AssistantState.SPEAKING, "audio_playback_started")
-        if _window_instance:
-            try:
-                _window_instance.evaluate_js("window.setHudState && window.setHudState('speaking');")
-            except Exception:
-                pass
-
-        # Split into sentence chunks for instant zero-lag start
-        raw_chunks = re.split(r'(?<=[.!?])\s+', clean_text)
-        phrases = [c.strip() for c in raw_chunks if len(c.strip()) > 0]
-        if not phrases:
-            phrases = [clean_text]
-        phrase_count = len(phrases)
-
-        print(f"[TTS Pipeline] Split text into {phrase_count} sentence chunk(s).")
+        # Reset interrupt flag for this new speech turn. Safe to do here because
+        # we own the lock: no active turn can be mid-interruption, and any stale
+        # flag from a previous turn was already consumed at request time
+        # (speak() / SpeechSession.__init__).
+        reset_stop_audio()
 
         # Ensure audio hardware is online
         if not ensure_audio_driver():
-            print("[TTS Warning] Pygame mixer unavailable. Falling back to pyttsx3.")
-            _speak_offline_fallback(clean_text)
-            _reset_hud_state()
-            return
+            print("[TTS Warning] Pygame mixer unavailable.")
+            if fallback_text is not None:
+                print("[TTS Warning] Falling back to pyttsx3.")
+                _speak_offline_fallback(fallback_text)
+            return "driver_failed"
 
-        # ---- PHASE 1: Concurrent generation with ordered playback gate ----
-        # Unique temp file per sentence index so concurrent workers never
-        # collide on the same path.
-        run_id = uuid.uuid4().hex[:6]
-        chunk_paths = [
-            os.path.join(tempfile.gettempdir(), f"leo_{run_id}_p{idx}.mp3")
-            for idx in range(phrase_count)
-        ]
-
-        # completion_queue: (index, bool success). Bounded only by phrase_count
-        # so it can never grow unbounded or deadlock.
+        # ---- Shared turn state ----
+        # completion_queue: (index, bool success) for finished chunks.
         completion_queue: "queue.Queue[tuple[int, bool]]" = queue.Queue()
         # ordered: index -> bool success for finished-but-not-yet-played chunks.
         ordered: "OrderedDict[int, bool]" = OrderedDict()
         order_lock = threading.Lock()
-
-        # Bounded concurrency: shared semaphore caps in-flight requests at 2.
-        gen_semaphore = threading.Semaphore(TTS_MAX_CONCURRENT_REQUESTS)
-        # Mutual-exclusion gate so exactly one worker advances the phrase cursor.
-        dispatch_lock = threading.Lock()
-        next_dispatch = {"i": 0}
-        # Set when the playback turn ends early (interruption or first-chunk
-        # fallback) so workers stop claiming new sentences without wasting
-        # further synthesis calls.
+        # claim_lock guards the phrase counter and the temp-path list.
+        claim_lock = threading.Lock()
+        claim_state = {"count": 0}
+        chunk_paths: "list[str]" = []
+        # Set when the _STREAM_END sentinel has been pulled (stream finished).
+        stream_closed = threading.Event()
+        # Lazy SPEAKING transition: exactly once, at the first claimed phrase,
+        # so an empty or never-fed session never flickers the state machine.
+        state_lock = threading.Lock()
+        state_state = {"speaking_started": False}
+        # Set when the playback turn ends early (interruption, cancel, or
+        # first-chunk fallback) so workers stop claiming new sentences without
+        # wasting further synthesis calls.
         turn_abort = threading.Event()
 
-        def _generation_worker() -> None:
-            """Pulls the next unclaimed phrase and synthesizes it concurrently."""
-            while True:
-                if stop_audio or turn_abort.is_set():
+        def _start_speaking_state() -> None:
+            with state_lock:
+                if state_state["speaking_started"]:
                     return
-                with dispatch_lock:
-                    if next_dispatch["i"] >= phrase_count:
-                        return
-                    index = next_dispatch["i"]
-                    next_dispatch["i"] += 1
-
-                gen_semaphore.acquire()
+                state_state["speaking_started"] = True
+            # PHASE 2: State Machine transition to SPEAKING
+            state_machine.transition_to(AssistantState.SPEAKING, "audio_playback_started")
+            if _window_instance:
                 try:
-                    if stop_audio or turn_abort.is_set():
-                        # Skip synthesis on interruption/abort; still publish the
-                        # slot so the gate can settle and workers can exit cleanly.
+                    _window_instance.evaluate_js("window.setHudState && window.setHudState('speaking');")
+                except Exception:
+                    pass
+
+        def _generation_worker() -> None:
+            """Pulls phrases from the queue (FIFO) and synthesizes them."""
+            while True:
+                if _aborted() or turn_abort.is_set():
+                    return
+                try:
+                    item = phrase_queue.get(timeout=0.1)
+                except queue.Empty:
+                    # A temporarily empty queue is normal for streaming
+                    # sessions; only exit once the stream is closed and the
+                    # queue is drained.
+                    if stream_closed.is_set():
+                        return
+                    continue
+                if item is _STREAM_END:
+                    stream_closed.set()
+                    return
+                with claim_lock:
+                    index = claim_state["count"]
+                    claim_state["count"] += 1
+                    # Unique temp file per sentence index so concurrent workers
+                    # never collide on the same path.
+                    path = os.path.join(tempfile.gettempdir(), f"leo_{run_id}_p{index}.mp3")
+                    chunk_paths.append(path)
+                _start_speaking_state()
+                _SYNTHESIS_SEMAPHORE.acquire()
+                try:
+                    if _aborted() or turn_abort.is_set():
+                        # Skip synthesis on interruption/cancel; still publish
+                        # the slot so the gate can settle and workers can exit
+                        # cleanly.
                         completion_queue.put((index, False))
                         return
-                    ok = _synthesize_sentence(phrases[index], voice, chunk_paths[index])
+                    ok = _synthesize_sentence(item, voice, path)
                     completion_queue.put((index, ok))
                 finally:
-                    gen_semaphore.release()
+                    _SYNTHESIS_SEMAPHORE.release()
 
-        # Start the bounded pool (capped at phrase_count, minimum 1).
-        pool_size = max(1, min(TTS_MAX_CONCURRENT_REQUESTS, phrase_count))
+        # Start the bounded pool (minimum 1).
         workers = [
             threading.Thread(target=_generation_worker, name=f"leo-tts-gen-{n}", daemon=True)
-            for n in range(pool_size)
+            for n in range(max(1, pool_size))
         ]
         for w in workers:
             w.start()
 
-        # ---- PHASE 1: Playback loop with ordered gate (no fixed sleeps) ----
+        # ---- Ordered playback gate (no fixed sleeps) ----
         play_cursor = 0
         starvation_deadline = None
         first_chunk_handled = False
-        playback_ok = True
+        reason = "completed"
 
         try:
-            while play_cursor < phrase_count:
-                # Interruption check: bail immediately if requested.
-                if stop_audio:
+            while True:
+                # Interruption/cancel check: bail immediately if requested.
+                if _aborted():
                     print("[TTS Pipeline] Interruption flag active during playback. Breaking.")
+                    reason = "interrupted"
+                    break
+
+                # Stream finished and every produced phrase has been resolved:
+                # done. workers_alive guards the tiny window in which a worker
+                # has pulled a phrase but not yet claimed it.
+                with claim_lock:
+                    claimed = claim_state["count"]
+                if (stream_closed.is_set() and phrase_queue.empty()
+                        and play_cursor >= claimed
+                        and not any(w.is_alive() for w in workers)):
                     break
 
                 # Try to hand the expected sentence to playback immediately if
@@ -390,19 +461,25 @@ def _execute_speech_worker(clean_text: str, voice: str) -> None:
                         # Preserve order: a failed sentence is skipped, and we
                         # continue with the next one (workers already advanced).
                         if chunk_index == 0 and not first_chunk_handled:
-                            # Legacy behavior: if the *first* chunk fails to
-                            # synthesize, fall back to the offline engine for
-                            # the entire text so the user still gets a spoken
-                            # reply rather than silence.
                             first_chunk_handled = True
                             turn_abort.set()
-                            print("[TTS Pipeline] First chunk synthesis failed; falling back to offline TTS.")
-                            if not stop_audio:
-                                _speak_offline_fallback(clean_text)
-                            playback_ok = False
-                            break
-                        first_chunk_handled = True
-                        print(f"[TTS Pipeline] Sentence {chunk_index} failed synthesis; skipping.")
+                            if fallback_text is not None:
+                                # Legacy one-shot behavior: if the *first* chunk
+                                # fails to synthesize, fall back to the offline
+                                # engine for the entire text so the user still
+                                # gets a spoken reply rather than silence.
+                                print("[TTS Pipeline] First chunk synthesis failed; falling back to offline TTS.")
+                                if not stop_audio:
+                                    _speak_offline_fallback(fallback_text)
+                                reason = "fallback"
+                                break
+                            # Streaming session: more sentences are still
+                            # incoming, so skip the failed first sentence and
+                            # keep going instead of falling back offline.
+                            print("[TTS Pipeline] First sentence failed synthesis; skipping (session).")
+                        else:
+                            first_chunk_handled = True
+                            print(f"[TTS Pipeline] Sentence {chunk_index} failed synthesis; skipping.")
                         continue
                     first_chunk_handled = True
 
@@ -410,47 +487,34 @@ def _execute_speech_worker(clean_text: str, voice: str) -> None:
                     # Flushed handoff: load+play back-to-back with no sleep. SDL
                     # cancels the prior track on load(), which is safe here because
                     # the previous track already finished (get_busy() == False).
-                    if not _play_audio_file(chunk_path):
-                        playback_ok = False
+                    if not _play_audio_file(chunk_path, abort_event):
+                        reason = "interrupted" if _aborted() else "failed"
                         break
                     continue
 
                 # Expected sentence not ready yet -> wait on the completion queue.
-                # Bounded timeout keeps the gate responsive to stop_audio and to
-                # terminal worker failure (prevents deadlock).
+                # Bounded timeout keeps the gate responsive to stop_audio/cancel
+                # and to a stalled producer (prevents deadlock).
                 try:
                     index, success = completion_queue.get(timeout=TTS_QUEUE_POLL_INTERVAL)
                 except queue.Empty:
                     # Poll timeout: track starvation for diagnostics, and break
-                    # once generation is provably fully drained and the expected
-                    # sentence is still absent (it must have failed and been
-                    # consumed already, or no worker is alive to publish it).
+                    # if the gate has waited far too long for the next expected
+                    # sentence (producer stalled or worker anomaly).
                     now = time.time()
                     if starvation_deadline is None:
                         starvation_deadline = now
-
-                    generation_drained = False
-                    with dispatch_lock:
-                        if next_dispatch["i"] >= phrase_count:
-                            generation_drained = True
-                    if generation_drained:
-                        with order_lock:
-                            pending_expected = play_cursor in ordered
-                        workers_alive = any(w.is_alive() for w in workers)
-                        if not pending_expected and not workers_alive:
-                            print("[TTS Pipeline] Generation drained without expected sentence; ending gate.")
-                            break
-
-                    if now - starvation_deadline > TTS_GATE_TIMEOUT:
+                    elif now - starvation_deadline > TTS_GATE_TIMEOUT:
                         print("[TTS Pipeline] Gate starvation timeout; aborting playback.")
+                        reason = "starved"
                         break
                     continue
 
                 with order_lock:
                     ordered[index] = success
 
-            # Clean completion: drain any remaining completions so workers are
-            # never left blocked on a full queue (bounded, so no unbounded work).
+            # Drain any remaining completions so no worker is left blocked on a
+            # full queue (unbounded in practice, so this is quick).
             while True:
                 try:
                     completion_queue.get_nowait()
@@ -473,9 +537,178 @@ def _execute_speech_worker(clean_text: str, voice: str) -> None:
             except Exception:
                 pass
 
-        if playback_ok:
+        if reason == "completed":
             print("[TTS Pipeline] Speech playback completed.")
         _reset_hud_state()
+        return reason
+
+
+def _execute_speech_worker(clean_text: str, voice: str) -> None:
+    """
+    PHASE 3.1 / PHASE 1: One-shot speech turn entry point (used by speak()).
+    Splits the full response into sentences, pre-fills the shared pipeline's
+    phrase queue, and runs the Phase 1/2.1 pipeline core. Interrupt handling
+    (stop_audio re-check under the lock, per-sentence interrupt checks, offline
+    first-chunk fallback, temp cleanup) lives in the shared pipeline and is
+    unchanged from Phase 1/2.0.
+    """
+    # Split into sentence chunks for instant zero-lag start
+    raw_chunks = re.split(r'(?<=[.!?])\s+', clean_text)
+    phrases = [c.strip() for c in raw_chunks if len(c.strip()) > 0]
+    if not phrases:
+        phrases = [clean_text]
+
+    print(f"\n[TTS Pipeline] Processing speech ({len(clean_text)} chars): \"{clean_text[:60]}...\"")
+    print(f"[TTS Pipeline] Split text into {len(phrases)} sentence chunk(s).")
+
+    run_id = uuid.uuid4().hex[:6]
+    phrase_queue: "queue.Queue" = queue.Queue()
+    for phrase in phrases:
+        phrase_queue.put(phrase)
+    phrase_queue.put(_STREAM_END)
+
+    _run_speech_pipeline(
+        phrase_queue=phrase_queue,
+        run_id=run_id,
+        voice=voice,
+        fallback_text=clean_text,
+        abort_event=None,
+        pool_size=max(1, min(TTS_MAX_CONCURRENT_REQUESTS, len(phrases))),
+    )
+
+
+class SpeechSession:
+    """
+    PHASE 2.1: Incremental speech session.
+
+    Feed completed sentences as they become available, then end the stream:
+
+        session = SpeechSession()
+        session.feed("First sentence.")
+        session.feed("Second sentence.")
+        session.end()
+
+    The session is serialized with speak() turns and other sessions via the
+    shared playback lock, plays strictly in feed order, synthesizes under the
+    global concurrency cap, and holds a single SPEAKING state for the whole
+    session. cancel() discards queued sentences, stops active playback, and
+    prevents any further synthesis or playback. A finished or cancelled
+    session cannot be re-fed or resumed.
+    """
+
+    def __init__(self, voice: Optional[str] = None) -> None:
+        self.run_id = uuid.uuid4().hex[:6]
+        self._voice = voice or config.TTS_VOICE
+        self._phrase_queue: "queue.Queue" = queue.Queue()
+        self._abort_event = threading.Event()
+        self._done_event = threading.Event()
+        self._worker: Optional[threading.Thread] = None
+        self._lock = threading.Lock()
+        self._finished = False
+        self._ended = False
+        self._cancelled = False
+        # PHASE 2.0 compatibility: creating a session is fresh user intent, so
+        # consume any stale interrupt flag left over from a previous turn.
+        # The pipeline re-checks the flag under the playback lock, so an
+        # interrupt raised after this point is still honored.
+        reset_stop_audio()
+
+    def feed(self, sentence: str) -> None:
+        """Queue one completed sentence (FIFO). Ignored after end()/cancel()."""
+        if not sentence:
+            return
+        text = clean_tts_text(sentence).strip()
+        if not text:
+            return
+        with self._lock:
+            if self._finished or self._ended:
+                return
+            self._ensure_worker()
+        self._phrase_queue.put(text)
+
+    def end(self) -> None:
+        """Mark end of stream. A final unpunctuated fragment is still spoken.
+        Ignored after a prior end() or cancel()."""
+        with self._lock:
+            if self._finished or self._ended:
+                return
+            self._ended = True
+            self._ensure_worker()
+        self._phrase_queue.put(_STREAM_END)
+
+    def cancel(self) -> None:
+        """Abort the session: discard queued sentences, stop active playback,
+        and prevent further synthesis. Idempotent. Does not raise the global
+        stop_audio flag (that belongs to user interruptions). The session is
+        finalized by _execute_session_worker once the pipeline's cleanup
+        (worker join + temp-file sweep) has fully completed, so wait() only
+        returns after the turn is truly done."""
+        with self._lock:
+            if self._finished:
+                return
+            self._cancelled = True
+        self._abort_event.set()
+        # Discard queued sentences (and the sentinel, if any).
+        while True:
+            try:
+                self._phrase_queue.get_nowait()
+            except queue.Empty:
+                break
+        # If the worker never started (cancelled before any feed/end), finalize
+        # here; otherwise the running worker finalizes after pipeline cleanup.
+        with self._lock:
+            not_started = self._worker is None
+            if not_started:
+                self._finished = True
+        if not_started:
+            self._done_event.set()
+
+    def wait(self, timeout: Optional[float] = None) -> bool:
+        """Block until the session fully finishes (played, cancelled, or failed)."""
+        return self._done_event.wait(timeout)
+
+    @property
+    def is_finished(self) -> bool:
+        return self._finished
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self._cancelled
+
+    def _ensure_worker(self) -> None:
+        """Start the session worker thread. Called with self._lock held."""
+        if self._worker is None:
+            self._worker = threading.Thread(
+                target=_execute_session_worker,
+                args=(self,),
+                name=f"leo-tts-session-{self.run_id}",
+                daemon=True,
+            )
+            self._worker.start()
+
+    def _finalize(self, reason: str) -> None:
+        """Mark the session finished; any non-completed outcome permanently
+        prevents further playback on this session."""
+        with self._lock:
+            self._finished = True
+            if reason != "completed":
+                self._cancelled = True
+        self._done_event.set()
+
+
+def _execute_session_worker(session: "SpeechSession") -> None:
+    """Session turn entry point: runs the shared pipeline over the session's
+    phrase queue, then finalizes the session with the outcome."""
+    print(f"\n[TTS Session] Starting speech session ({session.run_id}).")
+    reason = _run_speech_pipeline(
+        phrase_queue=session._phrase_queue,
+        run_id=session.run_id,
+        voice=session._voice,
+        fallback_text=None,
+        abort_event=session._abort_event,
+        pool_size=TTS_MAX_CONCURRENT_REQUESTS,
+    )
+    session._finalize(reason)
 
 
 def _reset_hud_state() -> None:
@@ -501,6 +734,13 @@ def speak(text: str, non_blocking: bool = True, voice: Optional[str] = None) -> 
 
     if not clean_text:
         return
+
+    # PHASE 2.0: A new speak() request is fresh user intent, so consume any
+    # stale interrupt flag left over from a previous turn (otherwise the next
+    # command after an interruption would be silently skipped). The worker
+    # re-checks the flag under the playback lock, so an interrupt raised after
+    # this point is still honored.
+    reset_stop_audio()
 
     if non_blocking:
         worker_thread = threading.Thread(
