@@ -40,41 +40,18 @@ from services.server_service import (
 )
 
 
-def apply_win32_window_styles(window_instance: webview.Window) -> None:
-    """Apply Win32 API styles to keep the Base HUD window seamlessly floating on top."""
-    # Bounded retry: wait up to 10s for the native window handle to become available
-    hwnd = 0
-    start_time = time.time()
-    while time.time() - start_time < 10.0:
-        hwnd = _get_hwnd(window_instance)
-        if hwnd:
-            break
-        time.sleep(0.2)
-
-    try:
-        if hwnd:
-            user32 = ctypes.windll.user32
-            # HWND_TOPMOST (-1), SWP_NOMOVE (0x0002) | SWP_NOSIZE (0x0001) | SWP_NOACTIVATE (0x0010)
-            user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
-            # Apply initial stadium pill shape (clips rectangular corners natively)
-            server_service.update_native_window_shape(window_instance, is_expanded=False)
-    except Exception as e:
-        print(f"[Window Style Error]: {e}")
-
-
 # ============================================================================
-# PHASE 1: PILL CLICK-THROUGH (WM_NCHITTEST SUBCLASS)
+# PHASE 1: PILL CLICK-THROUGH & NATIVE WINDOW CONFIGURATION
 # ----------------------------------------------------------------------------
-# The pywebview window is exactly the size of the collapsed pill, but the pill
-# is a capsule (stadium) shape, so the four corners of the window rectangle are
-# fully transparent. Without handling, those transparent corners would still
-# intercept desktop clicks. We subclass the Win32 window proc and answer
-# WM_NCHITTEST with HTTRANSPARENT for any point that falls outside the capsule,
-# letting the click pass through to whatever is behind the pill.
+# The pywebview window is sized to the collapsed pill, but the pill is a
+# stadium/capsule shape, so the four corners of the window rectangle are
+# transparent. Without subclassing, those transparent corners intercept
+# desktop clicks. We subclass the Win32 window proc on the window's UI thread
+# and answer WM_NCHITTEST with HTTRANSPARENT for any point that falls outside
+# the capsule, letting clicks pass through to whatever is behind the pill.
 #
-# This is only active while collapsed. When expanded the whole window is the
-# dashboard and must stay fully interactive, so we chain straight to the
-# original window proc (see server_service.is_expanded).
+# When expanded, the whole window is the interactive dashboard, so we chain
+# straight to the default subclass window procedure.
 # ============================================================================
 WM_NCHITTEST = 0x0084
 HTTRANSPARENT = -1  # 0xFFFFFFFF as a signed LRESULT
@@ -90,15 +67,46 @@ _WNDPROC_TYPE = ctypes.WINFUNCTYPE(
     ctypes.c_size_t
 )
 
-# Keep a reference to the registered subclass so it is not garbage collected.
-_PILL = {"wndproc": None, "hwnd": None}
+# Keep reference to the registered subclass so it is not garbage collected
+_PILL = {"wndproc": None, "hwnd": None, "installed": False}
+
+# Configure ctypes prototypes once at import time
+try:
+    _user32 = ctypes.windll.user32
+    _comctl32 = ctypes.windll.comctl32
+
+    _comctl32.SetWindowSubclass.argtypes = [
+        wintypes.HWND, _WNDPROC_TYPE, ctypes.c_size_t, ctypes.c_size_t
+    ]
+    _comctl32.SetWindowSubclass.restype = wintypes.BOOL
+
+    _comctl32.DefSubclassProc.argtypes = [
+        wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
+    ]
+    _comctl32.DefSubclassProc.restype = ctypes.c_ssize_t
+
+    _user32.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    _user32.ScreenToClient.restype = wintypes.BOOL
+
+    _user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    _user32.GetWindowRect.restype = wintypes.BOOL
+
+    _user32.SetWindowPos.argtypes = [
+        wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT
+    ]
+    _user32.SetWindowPos.restype = wintypes.BOOL
+
+    _DefSubclassProc = _comctl32.DefSubclassProc
+except Exception as _e:  # pragma: no cover
+    _DefSubclassProc = None
+    print(f"[Pill Click-Through] ctypes setup failed: {_e}")
 
 
 def _get_hwnd(window_instance) -> int:
     """Best-effort retrieval of the native window handle from a pywebview window."""
     try:
         if window_instance:
-            if hasattr(window_instance, 'native') and hasattr(window_instance.native, 'Handle'):
+            if hasattr(window_instance, 'native') and window_instance.native and hasattr(window_instance.native, 'Handle'):
                 return window_instance.native.Handle.ToInt64()
             if hasattr(window_instance, 'hwnd'):
                 return window_instance.hwnd
@@ -108,18 +116,12 @@ def _get_hwnd(window_instance) -> int:
 
 
 def _point_in_capsule(cx: float, cy: float, w: float, h: float) -> bool:
-    """Return True if the (client-space) point lies inside the capsule shape.
-
-    The capsule is a rounded rectangle with radius h/2 (the pill's fully rounded
-    ends). Points in the flat middle band are always inside; the two ends are
-    tested as semicircles.
-    """
+    """Return True if the (client-space) point lies inside the capsule shape."""
     r = h / 2.0
     if r <= 0:
         return True
     if cx >= r and cx <= w - r:
         return True
-    # Left end (cx < r) or right end (cx > w - r): distance to the cap centre.
     cap_x = r if cx < r else (w - r)
     dx = cx - cap_x
     dy = cy - h / 2.0
@@ -127,78 +129,98 @@ def _point_in_capsule(cx: float, cy: float, w: float, h: float) -> bool:
 
 
 def _pill_wndproc(hwnd, msg, wparam, lparam, uid_subclass, ref_data) -> int:
-    if msg == WM_NCHITTEST and not server_service.is_expanded:
-        # Cursor position in *screen* coordinates, packed as (x | y << 16).
-        sx = lparam & 0xFFFF
-        if sx >= 0x8000:
-            sx -= 0x10000
-        sy = (lparam >> 16) & 0xFFFF
-        if sy >= 0x8000:
-            sy -= 0x10000
+    try:
+        if msg == WM_NCHITTEST and not server_service.is_expanded:
+            # Cursor position in *screen* coordinates, packed as (x | y << 16).
+            sx = lparam & 0xFFFF
+            if sx >= 0x8000:
+                sx -= 0x10000
+            sy = (lparam >> 16) & 0xFFFF
+            if sy >= 0x8000:
+                sy -= 0x10000
 
-        user32 = ctypes.windll.user32
-        pt = wintypes.POINT(sx, sy)
-        if user32.ScreenToClient(hwnd, ctypes.byref(pt)):
-            rect = wintypes.RECT()
-            if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-                w = rect.right - rect.left
-                h = rect.bottom - rect.top
-                if w > 0 and h > 0 and not _point_in_capsule(pt.x, pt.y, w, h):
-                    return HTTRANSPARENT
+            pt = wintypes.POINT(sx, sy)
+            if _user32.ScreenToClient(hwnd, ctypes.byref(pt)):
+                rect = wintypes.RECT()
+                if _user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    w = rect.right - rect.left
+                    h = rect.bottom - rect.top
+                    if w > 0 and h > 0 and not _point_in_capsule(pt.x, pt.y, w, h):
+                        return HTTRANSPARENT
+    except Exception:
+        pass
     return _DefSubclassProc(hwnd, msg, wparam, lparam)
 
 
-def install_pill_click_through(window_instance: webview.Window) -> bool:
-    """Subclass the pill window so its transparent corners do not capture clicks."""
-    # Bounded retry: poll every 200ms up to 10s for the native handle
-    hwnd = 0
+def setup_pill_window(window_instance: webview.Window) -> bool:
+    """
+    Idempotent, UI-thread-safe configuration of the pill window:
+    1. HWND_TOPMOST style via SetWindowPos
+    2. Click-through WM_NCHITTEST subclass via SetWindowSubclass (must be on UI thread)
+    3. Stadium shape clipping via SetWindowRgn
+    """
+    if _PILL.get("installed"):
+        return True
+
+    hwnd = _get_hwnd(window_instance)
+    if not hwnd:
+        return False
+
+    def _apply_native():
+        if _PILL.get("installed"):
+            return
+        try:
+            # 1. Set HWND_TOPMOST (-1), SWP_NOMOVE (0x0002) | SWP_NOSIZE (0x0001) | SWP_NOACTIVATE (0x0010)
+            _user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+
+            # 2. Install WM_NCHITTEST subclass (must run on UI thread)
+            _PILL["wndproc"] = _WNDPROC_TYPE(_pill_wndproc)
+            ok = _comctl32.SetWindowSubclass(hwnd, _PILL["wndproc"], 1, 0)
+            _PILL["hwnd"] = hwnd
+            if ok:
+                _PILL["installed"] = True
+                print("[Pill Click-Through] Installed (transparent corners pass through).")
+            else:
+                print(f"[Pill Click-Through] SetWindowSubclass returned {ok}.")
+
+            # 3. Apply initial stadium shape
+            server_service.update_native_window_shape(window_instance, is_expanded=False)
+        except Exception as ex:
+            print(f"[Window Setup Error]: {ex}")
+
+    # Marshal to WinForms UI thread when running on a background thread
+    if hasattr(window_instance, 'native') and window_instance.native and hasattr(window_instance.native, 'Invoke'):
+        try:
+            import clr
+            clr.AddReference('System')
+            from System import Action
+            window_instance.native.Invoke(Action(_apply_native))
+            return bool(_PILL.get("installed"))
+        except Exception as ex:
+            print(f"[UI Thread Dispatch Warning]: {ex}")
+
+    # Fallback direct call if already on UI thread or Invoke unavailable
+    _apply_native()
+    return bool(_PILL.get("installed"))
+
+
+def apply_win32_window_styles(window_instance: webview.Window) -> None:
+    """Bounded retry loop ensuring window styles and click-through are installed."""
     start_time = time.time()
     while time.time() - start_time < 10.0:
+        if _PILL.get("installed"):
+            break
         hwnd = _get_hwnd(window_instance)
         if hwnd:
-            break
+            setup_pill_window(window_instance)
+            if _PILL.get("installed"):
+                break
         time.sleep(0.2)
 
-    if not hwnd:
-        print("[Pill Click-Through] Could not obtain window handle within 10s; skipping.")
-        return False
-    try:
-        _PILL["wndproc"] = _WNDPROC_TYPE(_pill_wndproc)
-        # SetWindowSubclass lives in comctl32.
-        ok = ctypes.windll.comctl32.SetWindowSubclass(hwnd, _PILL["wndproc"], 1, 0)
-        _PILL["hwnd"] = hwnd
-        if ok:
-            print("[Pill Click-Through] Installed (transparent corners pass through).")
-            server_service.update_native_window_shape(window_instance, is_expanded=False)
-        else:
-            print("[Pill Click-Through] SetWindowSubclass returned 0; skipping.")
-        return bool(ok)
-    except Exception as e:
-        print(f"[Pill Click-Through Error]: {e}")
-        return False
 
-
-# Configure ctypes prototypes (done once at import time).
-# SetWindowSubclass / DefSubclassProc live in comctl32 (v6), not user32.
-try:
-    _user32 = ctypes.windll.user32
-    _comctl32 = ctypes.windll.comctl32
-    _comctl32.SetWindowSubclass.argtypes = [
-        wintypes.HWND, _WNDPROC_TYPE, ctypes.c_size_t, ctypes.c_size_t
-    ]
-    _comctl32.SetWindowSubclass.restype = wintypes.BOOL
-    _user32.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
-    _user32.ScreenToClient.restype = wintypes.BOOL
-    _user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-    _user32.GetWindowRect.restype = wintypes.BOOL
-    _DefSubclassProc = _comctl32.DefSubclassProc
-    _DefSubclassProc.argtypes = [
-        wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
-    ]
-    _DefSubclassProc.restype = ctypes.c_ssize_t
-except Exception as _e:  # pragma: no cover - only reachable off-Windows
-    _DefSubclassProc = None
-    print(f"[Pill Click-Through] ctypes setup failed: {_e}")
+def install_pill_click_through(window_instance: webview.Window) -> bool:
+    """Wrapper for click-through installation (delegates to setup_pill_window)."""
+    return setup_pill_window(window_instance)
 
 
 def main() -> None:
@@ -269,11 +291,11 @@ def main() -> None:
 
     state_machine.subscribe(on_state_changed)
 
-    # Apply Win32 Topmost in background thread
-    threading.Thread(target=apply_win32_window_styles, args=(window_instance,), daemon=True).start()
+    # Event-driven configuration as soon as native window is shown
+    window_instance.events.shown += lambda: setup_pill_window(window_instance)
 
-    # Install pill click-through (transparent corners do not capture desktop clicks)
-    threading.Thread(target=install_pill_click_through, args=(window_instance,), daemon=True).start()
+    # Background retry fallback ensuring styles and click-through are installed
+    threading.Thread(target=apply_win32_window_styles, args=(window_instance,), daemon=True).start()
 
     # Start pywebview main event loop
     try:

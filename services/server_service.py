@@ -111,10 +111,13 @@ def update_native_window_shape(window: Any, is_expanded: bool) -> None:
         dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
 
         hwnd = None
-        if hasattr(window, 'native') and hasattr(window.native, 'Handle'):
-            hwnd = window.native.Handle.ToInt64()
-        elif hasattr(window, 'hwnd'):
-            hwnd = window.hwnd
+        try:
+            if hasattr(window, 'native') and window.native and hasattr(window.native, 'Handle'):
+                hwnd = window.native.Handle.ToInt64()
+            elif hasattr(window, 'hwnd'):
+                hwnd = window.hwnd
+        except Exception:
+            hwnd = None
 
         if not hwnd:
             return
