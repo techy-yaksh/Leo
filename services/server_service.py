@@ -11,6 +11,7 @@ import sys
 import json
 import uuid
 import time
+import queue
 import string
 import asyncio
 import tempfile
@@ -25,6 +26,7 @@ import psutil
 
 import config
 from services.state_service import state_machine, AssistantState
+from services.hud_events import register_subscriber, unregister_subscriber, subscriber_count, publish_hud_event
 from services.agent_service import process_agent_command, process_agent_command_stream
 from services.audio_service import speak
 from services.vision_service import capture_screen_b64, analyze_screen_with_gemini
@@ -204,6 +206,20 @@ def toggle_ui_mode(force_state: Optional[bool] = None) -> bool:
             corner_coords = (x, y)
         except Exception as e:
             print(f"[UI Resize Error]: {e}")
+    else:
+        # Stage 2C: Tauri mode (window_instance is None) — Python remains the
+        # state/debounce authority but delegates native geometry to the shell.
+        # The shell watches /hud_events for hud_toggle intent and applies the
+        # verified native expand/collapse behavior. Publish is non-blocking
+        # and a no-op when the shell's SSE client is not connected.
+        publish_hud_event(
+            "hud_toggle",
+            {
+                "expanded": is_expanded,
+                "collapsed": {"w": config.PILL_WIDTH, "h": config.PILL_HEIGHT, "top": config.PILL_TOP_MARGIN},
+                "expanded_geom": {"w": config.EXPANDED_WIDTH, "h": config.EXPANDED_HEIGHT, "top": config.PILL_TOP_MARGIN},
+            },
+        )
 
     return is_expanded
 
@@ -249,6 +265,10 @@ def execute_intent(user_text: str) -> str:
             except Exception:
                 pass
             finally:
+                # Stage 2D: tell the Tauri shell to exit cleanly (it owns window
+                # teardown and kills its owned child via the Job Object). Legacy
+                # destroy below is preserved. Publish is non-blocking.
+                publish_hud_event("hud_exit", {})
                 if window_instance:
                     try:
                         window_instance.destroy()
@@ -380,6 +400,45 @@ def get_telemetry():
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+# ==============================================================================
+# STAGE 2B: HUD EVENT STREAM (SSE) — backend -> frontend state push
+# ==============================================================================
+
+@app.route('/hud_events')
+def hud_events():
+    """
+    Server-Sent Events stream for HUD state notifications.
+
+    One connection per frontend client. Events are fanned out by
+    services.hud_events.publish_hud_event from arbitrary service threads
+    (state machine, audio, speech) into this client's bounded queue, so a
+    slow or disconnected frontend can never block a service thread: a slow
+    client drops its own oldest pending events; a disconnected generator is
+    pruned when its queue is unregistered (GeneratorExit/finally).
+
+    Event format: data: {"type": "...", "data": {...}, "ts": ...}\n\n
+    A comment heartbeat is emitted every ~15s so proxies keep the
+    connection open and clients can detect a dead link via EventSource
+    retry. Ordering is preserved (single FIFO per client).
+    """
+    q = register_subscriber()
+
+    def generate() -> Generator[str, None, None]:
+        try:
+            # Initial hello so the client can confirm the stream is live.
+            yield ": connected\n\n"
+            while True:
+                try:
+                    event = q.get(timeout=15)
+                    yield f"data: {json.dumps(event)}\n\n"
+                except queue.Empty:
+                    yield ": heartbeat\n\n"
+        finally:
+            unregister_subscriber(q)
+
+    return Response(generate(), mimetype='text/event-stream')
 
 
 @app.route('/resize_hud', methods=['POST'])

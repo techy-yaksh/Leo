@@ -1,0 +1,29 @@
+[package]
+name = "leo-hud"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "leo_hud_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Required for production builds: without it the `tauri` crate compiles in
+# "dev" mode, which bakes `build.devUrl` (http://localhost:5173) into the
+# binary instead of embedding the `frontendDist` assets.
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev]
+opt-level = 0
+
+[profile.release]
+opt-level = "s"
+lto = true

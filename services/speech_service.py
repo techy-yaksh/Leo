@@ -74,6 +74,8 @@ def start_ptt() -> None:
     ptt_audio_frames = []
 
     state_machine.transition_to(AssistantState.LISTENING, "push_to_talk_active")
+    from services.hud_events import publish_hud_event
+    publish_hud_event("state", {"state": "listening"})
     if _window_ref:
         try:
             _window_ref.evaluate_js("window.setHudState && window.setHudState('listening');")
@@ -273,6 +275,10 @@ def wake_word_listener(speak_func: Optional[Callable[..., None]] = None) -> None
                     sys.stdout.flush()
 
                     state_machine.transition_to(AssistantState.LISTENING, "wake_word_detected")
+                    # Stage 2D: in Tauri mode the shell consumes this event and
+                    # ensures the pill is visible/un-minimized (no-activate).
+                    from services.hud_events import publish_hud_event
+                    publish_hud_event("hud_visibility", {"action": "show"})
                     if _window_ref:
                         try:
                             _window_ref.show()

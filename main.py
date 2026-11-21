@@ -25,6 +25,7 @@ from ctypes import wintypes
 
 import config
 from services import server_service
+from services.hud_events import publish_hud_event
 from services.state_service import state_machine, AssistantState
 from services.audio_service import speak, set_audio_hud_hooks
 from services.speech_service import (
@@ -239,6 +240,42 @@ def main() -> None:
     threading.Thread(target=run_flask, daemon=True).start()
     threading.Thread(target=wake_word_listener, kwargs={"speak_func": speak}, daemon=True).start()
     threading.Thread(target=run_global_hotkeys_listener, daemon=True).start()
+
+    # ========================================================================
+    # STAGE 2A: TAURI SHELL MODE
+    # ------------------------------------------------------------------------
+    # When launched by the Tauri shell (LEO_TAURI_SHELL=1, set on the spawned
+    # child), Python runs every service above but does NOT create its own
+    # pywebview window — the Tauri window is the sole desktop UI host. All
+    # service callbacks are registered with window=None; every pywebview
+    # touchpoint guards on window truthiness, so push updates degrade to
+    # no-ops until they are migrated (Stage 2B). The legacy path below is
+    # completely unchanged for normal launches.
+    # ========================================================================
+    if os.environ.get("LEO_TAURI_SHELL") == "1":
+        print("[Tauri Shell Mode] pywebview window suppressed; services active.")
+        set_window_instance(None, default_coords=(0, 0))
+        set_audio_hud_hooks(window=None)
+        set_speech_callbacks(
+            command_callback=execute_intent,
+            toggle_ui_callback=toggle_ui_mode,
+            window=None
+        )
+
+        # Stage 2B: in shell mode, state broadcasts go through the Flask event
+        # bridge (/hud_events SSE) instead of pywebview evaluate_js. The legacy
+        # subscriber below remains untouched for normal launches.
+        def on_state_changed_tauri(old_state: AssistantState, new_state: AssistantState, reason: str) -> None:
+            publish_hud_event("state", {"state": new_state.value})
+
+        state_machine.subscribe(on_state_changed_tauri)
+
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            pass
+        return
 
     # ========================================================================
     # PHASE 1: COLLAPSED "DYNAMIC ISLAND" PILL GEOMETRY (top-centre)

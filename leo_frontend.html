@@ -1415,6 +1415,32 @@
             applyState(state);
         };
 
+        /* ==============================
+           STAGE 2B: BACKEND EVENT BRIDGE (SSE)
+           Connects to /hud_events; backend events invoke the existing
+           handlers (setHudState). Native EventSource auto-reconnects with
+           backoff; every payload is an absolute snapshot, so no stale-state
+           replay is needed after a reconnect.
+           ============================== */
+        (function connectHudEvents() {
+            if (!window.EventSource) return;
+            try {
+                const es = new EventSource('/hud_events');
+                es.onmessage = function (e) {
+                    try {
+                        const evt = JSON.parse(e.data);
+                        if (evt.type === 'state' && evt.data && evt.data.state) {
+                            window.setHudState(evt.data.state);
+                        } else if (evt.type === 'hud_toggle' && evt.data) {
+                            /* Stage 2C: geometry intent from backend (Tauri host
+                               applies native resize; here we just flip the UI). */
+                            window.onBackendToggleExpand && window.onBackendToggleExpand(!!evt.data.expanded);
+                        }
+                    } catch (err) { /* ignore malformed frames */ }
+                };
+            } catch (e) { /* SSE unavailable — legacy polling still applies */ }
+        })();
+
         function applyExpandedState(expanded) {
             isExpanded = !!expanded;
 

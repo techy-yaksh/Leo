@@ -49,6 +49,7 @@ import pygame
 
 import config
 from services.state_service import state_machine, AssistantState
+from services.hud_events import publish_hud_event
 
 # Fallback offline TTS engine import
 try:
@@ -370,6 +371,7 @@ def _run_speech_pipeline(
                 state_state["speaking_started"] = True
             # PHASE 2: State Machine transition to SPEAKING
             state_machine.transition_to(AssistantState.SPEAKING, "audio_playback_started")
+            publish_hud_event("state", {"state": "speaking"})
             if _window_instance:
                 try:
                     _window_instance.evaluate_js("window.setHudState && window.setHudState('speaking');")
@@ -717,6 +719,7 @@ def _reset_hud_state() -> None:
     # Only reset to IDLE if the state wasn't switched to LISTENING during interruption
     if state_machine.current_state == AssistantState.SPEAKING:
         state_machine.transition_to(AssistantState.IDLE, "audio_playback_finished")
+        publish_hud_event("state", {"state": "standby"})
         if _window_instance:
             try:
                 _window_instance.evaluate_js("window.setHudState && window.setHudState('standby');")
