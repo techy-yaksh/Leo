@@ -28,7 +28,7 @@ import config
 from services.state_service import state_machine, AssistantState
 from services.hud_events import register_subscriber, unregister_subscriber, subscriber_count, publish_hud_event
 from services.agent_service import process_agent_command, process_agent_command_stream
-from services.audio_service import speak
+from services.audio_service import speak, SpeechSession, extract_complete_sentences
 from services.vision_service import capture_screen_b64, analyze_screen_with_gemini
 
 # Suppress Werkzeug HTTP request logging
@@ -336,18 +336,93 @@ def stream_command():
         state_machine.transition_to(AssistantState.PROCESSING, "sse_stream_started")
         state_machine.update_dialogue(user_text=user_text, leo_text="")
 
+        # STAGE C2: Streaming TTS. Begin speaking as soon as the first complete
+        # sentence arrives instead of waiting for the entire LLM response. The
+        # dormant Phase 2.1 SpeechSession is now the production speech path for
+        # streamed responses; one-shot speak() remains for intercepts/vision.
         full_response_parts: list[str] = []
-        for event in process_agent_command_stream(user_text):
-            if event["type"] == "token":
-                full_response_parts.append(event["data"])
-                current_accumulated = "".join(full_response_parts)
-                state_machine.update_dialogue(leo_text=current_accumulated)
+        sentence_buffer = ""
+        tts_session: Optional[SpeechSession] = None
+        t_cmd = time.monotonic()
+        t_first_token: Optional[float] = None
+        t_first_sentence: Optional[float] = None
+        t_gen_done: Optional[float] = None
 
-            yield f"data: {json.dumps(event)}\n\n"
+        def _lat_log(event: str, t0: float) -> None:
+            print(f"[TTS Latency] {event}: +{(time.monotonic() - t0) * 1000:.0f}ms")
+
+        def _feed_sentence(sentence: str) -> None:
+            nonlocal tts_session, t_first_sentence
+            if tts_session is None:
+                tts_session = SpeechSession()
+                _lat_log("speech session created", t_cmd)
+            if t_first_sentence is None:
+                t_first_sentence = time.monotonic()
+                _lat_log("first sentence identified", t_cmd)
+            tts_session.feed(sentence)
+
+        try:
+            for event in process_agent_command_stream(user_text):
+                if event["type"] == "token":
+                    if t_first_token is None:
+                        t_first_token = time.monotonic()
+                        _lat_log("first LLM token", t_cmd)
+                    full_response_parts.append(event["data"])
+                    current_accumulated = "".join(full_response_parts)
+                    state_machine.update_dialogue(leo_text=current_accumulated)
+
+                    # Accumulate and feed complete sentences as they arrive.
+                    sentence_buffer += event["data"]
+                    new_sentences, sentence_buffer = extract_complete_sentences(sentence_buffer)
+                    for s in new_sentences:
+                        _feed_sentence(s)
+
+                yield f"data: {json.dumps(event)}\n\n"
+
+            t_gen_done = time.monotonic()
+            if t_first_token is not None:
+                _lat_log("LLM generation completed", t_cmd)
+
+            # Feed any trailing fragment without sentence punctuation.
+            tail = sentence_buffer.strip()
+            if tail:
+                _feed_sentence(tail)
+
+            if tts_session is not None:
+                tts_session.end()
+                _lat_log("session end signalled", t_cmd)
+
+        except Exception as e:
+            # Producer failure mid-stream: preserve what was already generated
+            # (held tail + queued sentences still play out) and finalize via
+            # end() so the session never waits indefinitely. cancel() would
+            # DISCARD already-fed sentences, so it is only used for explicit
+            # interruption, not producer failure.
+            print(f"[Stream Command Error]: {e}")
+            tail = sentence_buffer.strip()
+            if tail:
+                try:
+                    _feed_sentence(tail)
+                except Exception:
+                    pass
+            if tts_session is not None:
+                try:
+                    tts_session.end()
+                except Exception:
+                    pass
+            raise
+        finally:
+            # Belt-and-braces: guarantee session finalization on every exit
+            # path (generator close, client disconnect, exception).
+            if tts_session is not None and not tts_session.is_finished:
+                try:
+                    tts_session.end()
+                except Exception:
+                    pass
 
         complete_response = "".join(full_response_parts)
         if complete_response:
-            speak(complete_response, non_blocking=True)
+            _lat_log("response complete", t_cmd)
 
     return Response(generate_events(), mimetype='text/event-stream')
 

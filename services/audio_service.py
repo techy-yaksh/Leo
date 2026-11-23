@@ -149,6 +149,78 @@ def clean_tts_text(text: str) -> str:
     return re.sub(r'\s+', ' ', text).strip()
 
 
+# Sentence terminators followed by whitespace/end; avoids splitting on
+# decimals ("3.14 is..."), single-letter initials ("J. K. Rowling"),
+# common titles/abbreviations ("Dr.", "Mr.", "e.g.", "etc.") and technical
+# abbreviations ("e.g.", "i.e.", "vs.", "Fig.", "No.", "approx.").
+_ABBREV_PUNCT = "."
+_ABBREV_TOKENS = frozenset(
+    ["mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc",
+     "e.g", "i.e", "fig", "no", "approx", "inc", "ltd", "co", "dept",
+     "est", "min", "max", "sec", "hr", "seq", "al"]
+)
+_INITIAL_RE = re.compile(r'(?:^|[\s(])[^.!?()\s]{1}\.$')
+
+# STAGE C2: Incremental sentence extraction for streaming speech sessions.
+# Returns (complete_sentences, remaining_buffer) without mutating the buffer.
+def extract_complete_sentences(buffer: str) -> "tuple[list[str], str]":
+    """Pop complete sentences off the front of a growing LLM text buffer.
+
+    Lightweight streaming splitter: scans for sentence terminators (.!?) that
+    are NOT part of a decimal number, an abbreviation, or an initial. Returns
+    (list_of_complete_sentences, remainder). Never splits mid-decimal and
+    never returns tiny fragments like "3." or "Mr.".
+    """
+    sentences: list[str] = []
+    search_from = 0
+    while True:
+        # Consume full terminator runs ("...", "?!", ".") as a single boundary
+        # so an ellipsis is never split into fragments.
+        match = re.search(r'[.!?]+(?=\s|$)', buffer[search_from:])
+        if not match:
+            break
+        end = search_from + match.end()          # index after the terminator run
+        term = buffer[end - 1]                   # last terminator in the run
+
+        # Streaming lookahead hold: if the terminator run is the last thing in
+        # the buffer, more text may still arrive ("The value is 3." + "14
+        # ...", "The doctor is Dr." + " Smith..."). Defer this boundary to the
+        # next extraction call — costs one token of latency, never a wrong
+        # split. The unpunctuated-tail feed at stream end covers this case.
+        # Already-emitted sentences are returned to the caller as usual.
+        if end == len(buffer):
+            break
+
+        # Decimal protection: digit-terminator-digit (e.g. "3.14"). The
+        # whitespace-tolerant variant also covers a decimal number that
+        # arrived split across LLM token boundaries ("3. 14").
+        if term == "." and end >= 2 and buffer[end - 2].isdigit():
+            after = buffer[end:end + 2]
+            if after[:1].isdigit() or (after[:1].isspace() and after[1:2].isdigit()):
+                search_from = end
+                continue
+
+        # Abbreviation protection: word char + period, matching a known
+        # abbreviation token ("Dr.", "e.g.", "etc.").
+        if term == "." and end >= 2:
+            prefix = re.search(r'([A-Za-z.]+)$', buffer[:end - 1])
+            if prefix:
+                word = prefix.group(1).lower()
+                if word in _ABBREV_TOKENS or _INITIAL_RE.search(buffer[:end]):
+                    search_from = end
+                    continue
+
+        # Real sentence boundary: emit everything up to and including it.
+        chunk = buffer[:end].strip()
+        if chunk:
+            sentences.append(chunk)
+        # lstrip is safe: inter-sentence whitespace never affects speech.
+        buffer = buffer[end:].lstrip()
+        search_from = 0
+
+    return sentences, buffer
+
+
 def _speak_offline_fallback(clean_text: str) -> None:
     """Offline fallback using Windows SAPI / pyttsx3."""
     global stop_audio
