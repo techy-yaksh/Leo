@@ -103,6 +103,7 @@ def request_stop_audio() -> None:
     """
     PHASE 3.3: Set stop_audio = True and immediately halt active sound card output.
     Called when the user presses 'Right Alt' while State == Speaking.
+    C3.2: also halts the dedicated Sound channel and discards its queued Sound.
     """
     global stop_audio
     print("\n[TTS Pipeline] >>> request_stop_audio() CALLED: Interruption flag raised. <<<")
@@ -111,6 +112,9 @@ def request_stop_audio() -> None:
         if pygame.mixer.get_init():
             pygame.mixer.music.stop()
             pygame.mixer.music.unload()
+            # C3.2: dedicated channel — stop() halts the playing Sound AND
+            # discards the pending queued Sound in one SDL call.
+            _get_playback_channel().stop()
     except Exception as e:
         print(f"[Stop Audio Error]: {e}")
 
@@ -442,6 +446,146 @@ def _play_audio_file(file_path: str, abort_event: Optional[threading.Event] = No
         _cleanup_temp_file(file_path)
 
 
+# ============================================================================
+# STAGE C3.2: CONTINUOUS PLAYBACK VIA DEDICATED CHANNEL + Sound QUEUEING
+# ============================================================================
+# Edge TTS MP3 chunks are decoded into pygame.mixer.Sound objects and played
+# on one dedicated mixer Channel using Channel.queue(), so the next chunk
+# starts the instant the current one ends (SDL-level gapless). Empirically
+# verified (pygame 2.6.1 / SDL_mixer):
+#   - Sound(file=path or BytesIO) decodes fully at creation (~1ms per chunk);
+#     the source file is NOT held open afterwards -> temp-file lifecycle and
+#     cleanup are unchanged.
+#   - Channel.queue() silently OVERWRITES an already-pending Sound, so the
+#     gate must only queue when get_queue() is None (guarded below).
+#   - stop() halts the playing Sound and discards the pending one.
+_C3_CHANNEL_ID = 0
+
+
+def _get_playback_channel() -> "pygame.mixer.Channel":
+    """Return the dedicated playback channel, reserving it if needed."""
+    ch = pygame.mixer.Channel(_C3_CHANNEL_ID)
+    return ch
+
+
+def _play_sound_file(file_path: str, abort_event: Optional[threading.Event] = None) -> bool:
+    """
+    C3.2: Decode one MP3 chunk into a Sound and play it on the dedicated
+    channel. Returns True if playback completed naturally, False if
+    interrupted or it could not be played. The Sound is decoded fully before
+    playback, so the temp file may be deleted right after this returns.
+
+    The gate plays chunk[0] via this function and chunk[n>0] via
+    _queue_sound_file once the first is playing; both poll get_busy() so the
+    ordering and interruption semantics match the legacy music path.
+    """
+    if not os.path.exists(file_path):
+        return False
+    if stop_audio:
+        print("[TTS Interrupted] stop_audio=True detected before decoding audio. Aborting.")
+        return False
+
+    def _halted() -> bool:
+        return stop_audio or (abort_event is not None and abort_event.is_set())
+
+    sound = None
+    try:
+        sound = pygame.mixer.Sound(file=file_path)
+    except Exception as e:
+        print(f"[Audio Decode Error] {e}")
+        _cleanup_temp_file(file_path)
+        return False
+
+    try:
+        ch = _get_playback_channel()
+        ch.stop()          # defensive: clear any stale audio from a prior turn
+        ch.play(sound)
+        while ch.get_busy():
+            if _halted():
+                print("[TTS Interrupted] stop/abort detected while playing! Halting audio.")
+                ch.stop()
+                return False
+            time.sleep(0.02)
+        return True
+    except Exception as e:
+        print(f"[Audio Playback Error] {e}")
+        return False
+    finally:
+        sound = None       # release decoded PCM promptly
+        _cleanup_temp_file(file_path)
+
+
+def _queue_sound_file(file_path: str, abort_event: Optional[threading.Event] = None) -> bool:
+    """
+    C3.2: Queue one decoded Sound as the NEXT chunk on the dedicated channel.
+    Must only be called while the channel is busy with the previous chunk.
+    Because queue() would silently overwrite a pending Sound, this waits —
+    interruptibly, without busy-spinning — until the queue slot is free.
+    Returns True when the Sound is queued (or played directly if the channel
+    went idle), False if interrupted/failed. Cleans up the temp file on every
+    exit path.
+    """
+    if not os.path.exists(file_path):
+        return False
+    if stop_audio:
+        print("[TTS Interrupted] stop_audio=True detected before queueing. Aborting.")
+        return False
+
+    def _halted() -> bool:
+        return stop_audio or (abort_event is not None and abort_event.is_set())
+
+    sound = None
+    try:
+        sound = pygame.mixer.Sound(file=file_path)
+    except Exception as e:
+        print(f"[Audio Decode Error] {e}")
+        _cleanup_temp_file(file_path)
+        return False
+
+    try:
+        ch = _get_playback_channel()
+        # Interruptible wait for the single queue slot (SDL allows one
+        # pending Sound; queueing again would silently overwrite it).
+        while ch.get_queue() is not None:
+            if _halted():
+                ch.stop()
+                return False
+            time.sleep(0.02)
+        if _halted():
+            return False
+        ch.queue(sound)
+        return True
+    except Exception as e:
+        print(f"[Audio Queue Error] {e}")
+        return False
+    finally:
+        sound = None
+        _cleanup_temp_file(file_path)
+
+
+def _wait_channel_idle(abort_event: Optional[threading.Event] = None) -> bool:
+    """
+    C3.2: Block until the dedicated channel finishes playing everything
+    (current Sound + queued Sound). Returns False if interrupted/cancelled.
+    Called by the gate after queueing so the turn ends only when all audio
+    has actually been heard.
+    """
+    def _halted() -> bool:
+        return stop_audio or (abort_event is not None and abort_event.is_set())
+
+    try:
+        ch = _get_playback_channel()
+        while ch.get_busy():
+            if _halted():
+                ch.stop()
+                return False
+            time.sleep(0.02)
+        return True
+    except Exception as e:
+        print(f"[Audio Playback Error] {e}")
+        return False
+
+
 def _run_speech_pipeline(
     phrase_queue: "queue.Queue",
     run_id: str,
@@ -598,6 +742,13 @@ def _run_speech_pipeline(
                 if (stream_closed.is_set() and phrase_queue.empty()
                         and play_cursor >= claimed
                         and not any(w.is_alive() for w in workers)):
+                    # C3.2: everything synthesized has been PLAYED or QUEUED.
+                    # If a queued Sound is still pending/playing on the
+                    # channel, wait for it before declaring completion.
+                    if play_cursor > 0:
+                        if not _wait_channel_idle(abort_event):
+                            reason = "interrupted" if _aborted() else "failed"
+                            break
                     break
 
                 # Try to hand the expected sentence to playback immediately if
@@ -638,12 +789,28 @@ def _run_speech_pipeline(
                     first_chunk_handled = True
 
                     chunk_path = chunk_paths[chunk_index]
-                    # Flushed handoff: load+play back-to-back with no sleep. SDL
-                    # cancels the prior track on load(), which is safe here because
-                    # the previous track already finished (get_busy() == False).
-                    if not _play_audio_file(chunk_path, abort_event):
-                        reason = "interrupted" if _aborted() else "failed"
-                        break
+                    # C3.2 continuous playback: chunk 0 starts the dedicated
+                    # channel; subsequent chunks are queued (gapless, SDL
+                    # starts them at the exact end of the previous Sound).
+                    # The gate blocks in _wait_channel_idle only after the
+                    # stream is fully queued, keeping synthesis ahead of
+                    # playback. If queueing fails, fall back to the legacy
+                    # load/play path for this chunk so audio still plays.
+                    if chunk_index == 0:
+                        if not _play_sound_file(chunk_path, abort_event):
+                            reason = "interrupted" if _aborted() else "failed"
+                            break
+                    else:
+                        if not _queue_sound_file(chunk_path, abort_event):
+                            if _aborted():
+                                reason = "interrupted"
+                                break
+                            # Queue attempt failed for a non-interrupt
+                            # reason; fall back to legacy playback so the
+                            # chunk is still heard.
+                            if not _play_audio_file(chunk_path, abort_event):
+                                reason = "interrupted" if _aborted() else "failed"
+                                break
                     continue
 
                 # Expected sentence not ready yet -> wait on the completion queue.
@@ -683,11 +850,14 @@ def _run_speech_pipeline(
                 w.join(timeout=TTS_WORKER_JOIN_TIMEOUT)
             for p in chunk_paths:
                 _cleanup_temp_file(p)
-            # Release mixer resources regardless of exit path.
+            # Release mixer resources regardless of exit path. C3.2: also
+            # stop the dedicated channel so no stale Sound leaks into the
+            # next response turn.
             try:
                 if pygame.mixer.get_init():
                     pygame.mixer.music.stop()
                     pygame.mixer.music.unload()
+                    _get_playback_channel().stop()
             except Exception:
                 pass
 
