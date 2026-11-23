@@ -161,62 +161,142 @@ _ABBREV_TOKENS = frozenset(
 )
 _INITIAL_RE = re.compile(r'(?:^|[\s(])[^.!?()\s]{1}\.$')
 
-# STAGE C2: Incremental sentence extraction for streaming speech sessions.
-# Returns (complete_sentences, remaining_buffer) without mutating the buffer.
-def extract_complete_sentences(buffer: str) -> "tuple[list[str], str]":
-    """Pop complete sentences off the front of a growing LLM text buffer.
+# STAGE C3.1: Adaptive chunking tuning constants.
+# Strong phrase boundaries (,;:) may split once the pending chunk reaches
+# this length — long enough to keep short interjections ("Yes," "Sure,")
+# attached to what follows, short enough to start speech noticeably earlier
+# than waiting for the sentence end.
+_PHRASE_SPLIT_MIN_CHARS = 40
+# Hard cap: a chunk longer than this is split at the last whitespace even
+# without punctuation, so a runaway clause can't stall speech or produce an
+# oversized synthesis request.
+_CHUNK_MAX_CHARS = 220
 
-    Lightweight streaming splitter: scans for sentence terminators (.!?) that
-    are NOT part of a decimal number, an abbreviation, or an initial. Returns
-    (list_of_complete_sentences, remainder). Never splits mid-decimal and
-    never returns tiny fragments like "3." or "Mr.".
+def _is_url_tail(buffer: str, end: int) -> bool:
+    """True if the terminator at `end` sits inside a URL (e.g. 'example.com/'
+    or '...path?q=1.'). clean_tts_text later masks URLs, but the splitter must
+    not break them beforehand."""
+    # Look back for a scheme or a domain-like token directly preceding.
+    before = buffer[:end]
+    if re.search(r'https?://\S*$', before):
+        return True
+    # www. or domain.tld pattern ending at the terminator
+    return bool(re.search(r'(?:^|[\s(])[\w-]+(?:\.[\w-]+)+(?:/\S*)?$', before))
+
+# STAGE C2 / C3.1: Incremental sentence extraction for streaming speech
+# sessions. Returns (complete_chunks, remaining_buffer) without mutating the
+# buffer. C3.1 adds phrase-boundary and max-length splitting.
+def extract_complete_sentences(buffer: str) -> "tuple[list[str], str]":
+    """Pop complete speech chunks off the front of a growing LLM text buffer.
+
+    Lightweight streaming splitter with an adaptive boundary hierarchy:
+      1. Sentence terminators (.!?) — always split (never inside a decimal,
+         abbreviation, initial, or URL).
+      2. Strong phrase boundaries (,;:) — split only when the pending chunk
+         has reached _PHRASE_SPLIT_MIN_CHARS.
+      3. _CHUNK_MAX_CHARS exceeded with no boundary — split at the last
+         whitespace.
+
+    Returns (list_of_complete_chunks, remainder). Never returns tiny
+    fragments like "3." or "Mr.", and never splits mid-word or mid-URL.
     """
     sentences: list[str] = []
     search_from = 0
     while True:
+        # --- Boundary 1: sentence terminators (original C2 logic) ---
         # Consume full terminator runs ("...", "?!", ".") as a single boundary
         # so an ellipsis is never split into fragments.
         match = re.search(r'[.!?]+(?=\s|$)', buffer[search_from:])
-        if not match:
-            break
-        end = search_from + match.end()          # index after the terminator run
-        term = buffer[end - 1]                   # last terminator in the run
+        if match:
+            end = search_from + match.end()      # index after the terminator run
+            term = buffer[end - 1]               # last terminator in the run
 
-        # Streaming lookahead hold: if the terminator run is the last thing in
-        # the buffer, more text may still arrive ("The value is 3." + "14
-        # ...", "The doctor is Dr." + " Smith..."). Defer this boundary to the
-        # next extraction call — costs one token of latency, never a wrong
-        # split. The unpunctuated-tail feed at stream end covers this case.
-        # Already-emitted sentences are returned to the caller as usual.
-        if end == len(buffer):
-            break
+            # Streaming lookahead hold: if the terminator run is the last
+            # thing in the buffer, more text may still arrive ("The value is
+            # 3." + "14 ...", "The doctor is Dr." + " Smith..."). Defer this
+            # boundary to the next extraction call — costs one token of
+            # latency, never a wrong split. The unpunctuated-tail feed at
+            # stream end covers this case. A phrase boundary earlier in the
+            # buffer (Boundary 2 below) is still checked first.
+            if end == len(buffer):
+                match = None                     # fall through to Boundary 2
 
-        # Decimal protection: digit-terminator-digit (e.g. "3.14"). The
-        # whitespace-tolerant variant also covers a decimal number that
-        # arrived split across LLM token boundaries ("3. 14").
-        if term == "." and end >= 2 and buffer[end - 2].isdigit():
-            after = buffer[end:end + 2]
-            if after[:1].isdigit() or (after[:1].isspace() and after[1:2].isdigit()):
-                search_from = end
-                continue
+        if match:
 
-        # Abbreviation protection: word char + period, matching a known
-        # abbreviation token ("Dr.", "e.g.", "etc.").
-        if term == "." and end >= 2:
-            prefix = re.search(r'([A-Za-z.]+)$', buffer[:end - 1])
-            if prefix:
-                word = prefix.group(1).lower()
-                if word in _ABBREV_TOKENS or _INITIAL_RE.search(buffer[:end]):
+            # Decimal protection: digit-terminator-digit (e.g. "3.14"). The
+            # whitespace-tolerant variant also covers a decimal number that
+            # arrived split across LLM token boundaries ("3. 14").
+            if term == "." and end >= 2 and buffer[end - 2].isdigit():
+                after = buffer[end:end + 2]
+                if after[:1].isdigit() or (after[:1].isspace() and after[1:2].isdigit()):
                     search_from = end
                     continue
 
-        # Real sentence boundary: emit everything up to and including it.
-        chunk = buffer[:end].strip()
-        if chunk:
-            sentences.append(chunk)
-        # lstrip is safe: inter-sentence whitespace never affects speech.
-        buffer = buffer[end:].lstrip()
-        search_from = 0
+            # Abbreviation protection: word char + period, matching a known
+            # abbreviation token ("Dr.", "e.g.", "etc.").
+            if term == "." and end >= 2:
+                prefix = re.search(r'([A-Za-z.]+)$', buffer[:end - 1])
+                if prefix:
+                    word = prefix.group(1).lower()
+                    if word in _ABBREV_TOKENS or _INITIAL_RE.search(buffer[:end]):
+                        search_from = end
+                        continue
+
+            # URL protection: never end a chunk inside a web address.
+            if _is_url_tail(buffer, end):
+                search_from = end
+                continue
+
+            # Real sentence boundary: emit everything up to and including it.
+            chunk = buffer[:end].strip()
+            if chunk:
+                sentences.append(chunk)
+            # lstrip is safe: inter-sentence whitespace never affects speech.
+            buffer = buffer[end:].lstrip()
+            search_from = 0
+            continue
+
+        # --- Boundary 2: strong phrase boundaries (C3.1) ---
+        # A , ; : followed by whitespace is a natural pause; split there only
+        # once the pending chunk is long enough to stand on its own.
+        pmatch = re.search(r'[,;:](?=\s)', buffer[search_from:])
+        if pmatch:
+            pend = search_from + pmatch.end()
+            if pend < len(buffer):                      # lookahead hold, as above
+                if pend >= _PHRASE_SPLIT_MIN_CHARS:
+                    chunk = buffer[:pend].strip()
+                    if chunk:
+                        sentences.append(chunk)
+                    buffer = buffer[pend:].lstrip()
+                    search_from = 0
+                    continue
+                # Too short to split on a comma yet — keep scanning past it
+                # so a later, longer boundary can be found.
+                search_from = pend
+                continue
+
+        # --- Boundary 3: maximum chunk length (C3.1) ---
+        if len(buffer) > _CHUNK_MAX_CHARS:
+            # Split at the last whitespace within the cap so words stay whole.
+            window = buffer[:_CHUNK_MAX_CHARS]
+            cut = window.rfind(" ")
+            if cut > 0:
+                chunk = buffer[:cut].strip()
+                if chunk:
+                    sentences.append(chunk)
+                buffer = buffer[cut:].lstrip()
+                search_from = 0
+                continue
+            # No space in the window (pathological); force-split at the cap.
+            chunk = buffer[:_CHUNK_MAX_CHARS].strip()
+            if chunk:
+                sentences.append(chunk)
+            buffer = buffer[_CHUNK_MAX_CHARS:].lstrip()
+            search_from = 0
+            continue
+
+        # No boundary available yet: return the buffer for accumulation.
+        break
 
     return sentences, buffer
 
