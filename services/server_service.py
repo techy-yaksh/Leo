@@ -354,7 +354,8 @@ def stream_command():
         def _feed_sentence(sentence: str) -> None:
             nonlocal tts_session, t_first_sentence
             if tts_session is None:
-                tts_session = SpeechSession()
+                # C3.3a: propagate command-receipt timestamp for [TTS Latency].
+                tts_session = SpeechSession(t_ref=t_cmd)
                 _lat_log("speech session created", t_cmd)
             if t_first_sentence is None:
                 t_first_sentence = time.monotonic()

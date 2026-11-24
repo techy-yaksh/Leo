@@ -593,6 +593,7 @@ def _run_speech_pipeline(
     fallback_text: Optional[str],
     abort_event: Optional[threading.Event],
     pool_size: int,
+    t_ref: Optional[float] = None,
 ) -> str:
     """
     PHASE 1 / PHASE 2.1: Shared speech pipeline core, executed strictly under
@@ -602,6 +603,11 @@ def _run_speech_pipeline(
     TTS_MAX_CONCURRENT_REQUESTS requests in flight system-wide) while the
     ordered gate plays strictly in feed order. A temporarily empty queue is
     never treated as end-of-stream — only the sentinel is.
+
+    C3.3a: t_ref is the command-received time.monotonic() timestamp (optional,
+    backward-compatible default None). When supplied, one-shot [TTS Latency]
+    events are emitted for first synthesis start/completion and first playback
+    start, each measured from t_ref.
 
     Reused by:
       - one-shot speak() turns (queue pre-filled, fallback_text set), and
@@ -660,6 +666,15 @@ def _run_speech_pipeline(
         # wasting further synthesis calls.
         turn_abort = threading.Event()
 
+        # ---- C3.3a: one-shot latency instrumentation (command-relative) ----
+        # Static labels only; never logs phrase or response text. Dict-based
+        # flags so nested worker/gate closures can mutate them safely.
+        _lat_state = {"synth_started": False, "synth_done": False, "playback_started": False}
+
+        def _lat(event: str) -> None:
+            if t_ref is not None:
+                print(f"[TTS Latency] {event}: +{(time.monotonic() - t_ref) * 1000:.0f}ms")
+
         def _start_speaking_state() -> None:
             with state_lock:
                 if state_state["speaking_started"]:
@@ -707,7 +722,13 @@ def _run_speech_pipeline(
                         # cleanly.
                         completion_queue.put((index, False))
                         return
+                    if index == 0 and t_ref is not None and not _lat_state["synth_started"]:
+                        _lat_state["synth_started"] = True
+                        _lat("first synthesis started")
                     ok = _synthesize_sentence(item, voice, path)
+                    if index == 0 and t_ref is not None and not _lat_state["synth_done"]:
+                        _lat_state["synth_done"] = True
+                        _lat("first synthesis completed" if ok else "first synthesis failed")
                     completion_queue.put((index, ok))
                 finally:
                     _SYNTHESIS_SEMAPHORE.release()
@@ -797,6 +818,9 @@ def _run_speech_pipeline(
                     # playback. If queueing fails, fall back to the legacy
                     # load/play path for this chunk so audio still plays.
                     if chunk_index == 0:
+                        if t_ref is not None and not _lat_state["playback_started"]:
+                            _lat_state["playback_started"] = True
+                            _lat("first playback call (channel play)")
                         if not _play_sound_file(chunk_path, abort_event):
                             reason = "interrupted" if _aborted() else "failed"
                             break
@@ -867,7 +891,7 @@ def _run_speech_pipeline(
         return reason
 
 
-def _execute_speech_worker(clean_text: str, voice: str) -> None:
+def _execute_speech_worker(clean_text: str, voice: str, t_ref: Optional[float] = None) -> None:
     """
     PHASE 3.1 / PHASE 1: One-shot speech turn entry point (used by speak()).
     Splits the full response into sentences, pre-fills the shared pipeline's
@@ -898,6 +922,7 @@ def _execute_speech_worker(clean_text: str, voice: str) -> None:
         fallback_text=clean_text,
         abort_event=None,
         pool_size=max(1, min(TTS_MAX_CONCURRENT_REQUESTS, len(phrases))),
+        t_ref=t_ref,
     )
 
 
@@ -920,9 +945,11 @@ class SpeechSession:
     session cannot be re-fed or resumed.
     """
 
-    def __init__(self, voice: Optional[str] = None) -> None:
+    def __init__(self, voice: Optional[str] = None, t_ref: Optional[float] = None) -> None:
         self.run_id = uuid.uuid4().hex[:6]
         self._voice = voice or config.TTS_VOICE
+        # C3.3a: optional command-receipt monotonic timestamp for latency logs.
+        self._t_ref = t_ref
         self._phrase_queue: "queue.Queue" = queue.Queue()
         self._abort_event = threading.Event()
         self._done_event = threading.Event()
@@ -1031,6 +1058,7 @@ def _execute_session_worker(session: "SpeechSession") -> None:
         fallback_text=None,
         abort_event=session._abort_event,
         pool_size=TTS_MAX_CONCURRENT_REQUESTS,
+        t_ref=getattr(session, "_t_ref", None),
     )
     session._finalize(reason)
 
@@ -1070,9 +1098,9 @@ def speak(text: str, non_blocking: bool = True, voice: Optional[str] = None) -> 
     if non_blocking:
         worker_thread = threading.Thread(
             target=_execute_speech_worker,
-            args=(clean_text, target_voice),
+            args=(clean_text, target_voice, time.monotonic()),
             daemon=True
         )
         worker_thread.start()
     else:
-        _execute_speech_worker(clean_text, target_voice)
+        _execute_speech_worker(clean_text, target_voice, time.monotonic())
