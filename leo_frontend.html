@@ -373,7 +373,48 @@
             transition: background 0.35s ease, height 0.28s ease, opacity 0.35s ease;
         }
 
-        /* Idle: quiet, minimal bars. */
+        /* ============================================================
+           DI-1: IDLE CLOCK — the collapsed pill shows a clean digital
+           clock in standby. Branding, state label, dot and waveform
+           are idle-hidden; active states show the original content.
+           No window resize; pure content swap.
+           ============================================================ */
+
+        .pill-clock {
+            display: none;
+            align-items: baseline;
+            gap: 7px;
+            line-height: 1;
+            pointer-events: none;
+            white-space: nowrap;
+        }
+
+        .pill-clock-time {
+            font-family: var(--font-display);
+            font-size: 15px;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            color: var(--text-1);
+            font-variant-numeric: tabular-nums; /* no width jitter between seconds */
+        }
+
+        .pill-clock-date {
+            font-family: var(--font-body);
+            font-size: 9px;
+            font-weight: 500;
+            letter-spacing: 0.10em;
+            text-transform: uppercase;
+            color: var(--text-3);
+        }
+
+        /* Idle: clock visible; branding, dot, label and waveform hidden. */
+        .hud-card[data-state="standby"] .pill-clock { display: flex; }
+        .hud-card[data-state="standby"] .pill-brand,
+        .hud-card[data-state="standby"] .pill-dot,
+        .hud-card[data-state="standby"] .pill-state-text { display: none; }
+        .hud-card[data-state="standby"] .pill-wave { display: none; }
+
+        /* Idle: quiet, minimal bars (kept for non-pill hosts / safety). */
         .hud-card[data-state="standby"] .pill-wave i {
             height: 4px;
             opacity: 0.30;
@@ -1142,6 +1183,11 @@
             <div class="pill-center">
                 <span class="pill-dot"></span>
                 <span class="pill-state-text" id="hud-status-text">STANDBY</span>
+                <!-- DI-1: idle-only digital clock (hidden in active states) -->
+                <span class="pill-clock" id="pill-clock" aria-hidden="true">
+                    <span class="pill-clock-time" id="pill-clock-time">--:--</span>
+                    <span class="pill-clock-date" id="pill-clock-date"></span>
+                </span>
             </div>
             <div class="pill-right">
                 <span class="pill-wave" id="pill-wave">
@@ -1409,6 +1455,76 @@
                     micBtnLabel.textContent = 'Hold Alt / Click';
                 }
             }
+
+            /* DI-1: pause/resume background work on state changes. */
+            updateClockVisibility();
+            updateWaveformAnimation();
+        }
+
+        /* ==============================
+           DI-1: IDLE CLOCK
+           Lightweight 1s updater, active only while the clock is visible
+           (standby state). Single interval, no duplicates; paused when a
+           state change hides the clock; resumes on return to standby with
+           an immediate refresh (no stale time shown).
+           ============================== */
+        const pillClock = document.getElementById('pill-clock');
+        const pillClockTime = document.getElementById('pill-clock-time');
+        const pillClockDate = document.getElementById('pill-clock-date');
+        let clockTimer = null;
+
+        function formatClockDate(d) {
+            // Compact, understated: "MON 24" style keeps the 220px pill calm.
+            const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+            return days[d.getDay()] + ' ' + d.getDate();
+        }
+
+        function updateClockText() {
+            const now = new Date();
+            if (pillClockTime) {
+                pillClockTime.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+            }
+            if (pillClockDate) {
+                pillClockDate.textContent = formatClockDate(now);
+            }
+        }
+
+        function startClock() {
+            if (clockTimer !== null) return;      // no duplicate intervals
+            updateClockText();                    // immediate refresh on resume
+            clockTimer = window.setInterval(updateClockText, 1000);
+        }
+
+        function stopClock() {
+            if (clockTimer !== null) {
+                window.clearInterval(clockTimer);
+                clockTimer = null;
+            }
+        }
+
+        function updateClockVisibility() {
+            if (currentState === 'standby') startClock();
+            else stopClock();
+        }
+
+        /* ==============================
+           DI-1: WAVEFORM ANIMATION GATE
+           The JS waveform driver (below) now runs only while the pill is
+           expanded (its bars live in the expanded rail). The collapsed
+           pill's CSS waveform is idle-hidden; in active states the CSS
+           animations run but the JS interval stays parked unless expanded.
+           Single interval, no accumulation.
+           ============================== */
+        let wfTimer = null;
+
+        function updateWaveformAnimation() {
+            const needed = isExpanded && currentState !== 'standby';
+            if (needed && wfTimer === null) {
+                wfTimer = window.setInterval(animateWaveform, 100);
+            } else if (!needed && wfTimer !== null) {
+                window.clearInterval(wfTimer);
+                wfTimer = null;
+            }
         }
 
         window.setHudState = function (state) {
@@ -1449,6 +1565,11 @@
             } else {
                 hudCard.classList.remove('expanded');
             }
+
+            /* DI-1: expand/collapse gates telemetry polling and the JS
+               waveform driver. */
+            updateTelemetryPolling();
+            updateWaveformAnimation();
         }
 
         window.onBackendToggleExpand = function (expanded) {
@@ -1649,7 +1770,12 @@
             }
         });
 
-        setInterval(async () => {
+        /* DI-1: telemetry polling is gated — paused while the pill is
+           collapsed, resumed when the expanded dashboard needs it. The
+           endpoint and response handling are unchanged. */
+        let telemetryTimer = null;
+
+        async function pollTelemetry() {
             if (isStreaming) return;
             try {
                 const res = await fetch('/get_telemetry');
@@ -1672,12 +1798,25 @@
                 if (data.groq_model && tGroq) tGroq.textContent = String(data.groq_model).replace(/^openai\//, '');
                 if (data.gemini_model && tGemini) tGemini.textContent = data.gemini_model;
             } catch (e) {}
-        }, 300);
+        }
 
+        function updateTelemetryPolling() {
+            if (isExpanded && telemetryTimer === null) {
+                pollTelemetry();
+                telemetryTimer = window.setInterval(pollTelemetry, 300);
+            } else if (!isExpanded && telemetryTimer !== null) {
+                window.clearInterval(telemetryTimer);
+                telemetryTimer = null;
+            }
+        }
+
+        /* DI-1: waveform driver body, invoked by the gated wfTimer
+           (updateWaveformAnimation) instead of an unconditional interval.
+           Bars are in the expanded rail, so this only runs when expanded. */
         const wfBars = Array.from(document.querySelectorAll('.wf-bar'));
         const wfLevels = wfBars.map(() => 8);
 
-        setInterval(() => {
+        function animateWaveform() {
             const st = currentState;
             const t = Date.now() / 1000;
             wfBars.forEach((b, i) => {
@@ -1689,10 +1828,12 @@
                 wfLevels[i] += (target - wfLevels[i]) * ease;
                 b.style.height = Math.max(4, Math.min(100, wfLevels[i])) + '%';
             });
-        }, 100);
+        }
 
         applyExpandedState(false);
         applyState('standby');
+        updateTelemetryPolling();
+        updateWaveformAnimation();
         leoTime.textContent = nowTime();
     </script>
 </body>
