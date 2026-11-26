@@ -668,6 +668,112 @@
         }
 
         /* ==============================
+           DI-2 DASHBOARD NAV STRIP
+           ============================== */
+        .dash-nav {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            padding: 2px 20px 10px;
+            -webkit-app-region: no-drag;
+        }
+
+        .nav-item {
+            appearance: none;
+            border: 1px solid transparent;
+            background: transparent;
+            width: 34px;
+            height: 30px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 9px;
+            color: var(--text-3);
+            cursor: pointer;
+            transition: color 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
+        }
+
+        .nav-item svg { width: 17px; height: 17px; display: block; }
+
+        .nav-item:hover { color: var(--text-1); background: rgba(255, 255, 255, 0.05); }
+
+        .nav-item:focus-visible {
+            outline: 1px solid var(--state);
+            outline-offset: 2px;
+        }
+
+        .nav-item.is-active {
+            color: var(--text-1);
+            background: rgba(255, 255, 255, 0.07);
+            border-color: var(--line-2);
+        }
+
+        .hud-card:not(.expanded) .dash-nav { display: none; }
+
+        /* ==============================
+           DI-2 VIEW CONTAINERS
+           ============================== */
+        .dash-view {
+            flex: 1;
+            min-width: 0;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            animation: viewIn 0.18s ease;
+        }
+
+        .dash-view[hidden] { display: none; }
+
+        @keyframes viewIn {
+            from { opacity: 0; transform: translateY(4px); }
+            to { opacity: 1; transform: none; }
+        }
+
+        /* ==============================
+           DI-2 PLACEHOLDER VIEWS
+           ============================== */
+        .placeholder-view {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            padding: 24px;
+            text-align: center;
+            color: var(--text-3);
+        }
+
+        .placeholder-icon {
+            width: 44px;
+            height: 44px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            color: var(--text-3);
+            background: rgba(255, 255, 255, 0.02);
+        }
+
+        .placeholder-icon svg { width: 21px; height: 21px; }
+
+        .placeholder-title {
+            font-family: var(--font-display);
+            font-size: 14px;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            color: var(--text-2);
+        }
+
+        .placeholder-desc {
+            max-width: 340px;
+            font-size: 12.5px;
+            line-height: 1.55;
+        }
+
+        /* ==============================
            LEFT RAIL — PRESENCE
            ============================== */
         .rail {
@@ -1230,8 +1336,47 @@
                 </div>
             </header>
 
-            <div class="layout">
+            <!-- DI-2: compact dashboard navigation strip (expanded only) -->
+            <nav class="dash-nav" id="dash-nav" aria-label="Dashboard sections">
+                <button class="nav-item is-active" data-view="conversation" title="Conversation" aria-label="Conversation" aria-pressed="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z"/>
+                    </svg>
+                </button>
+                <button class="nav-item" data-view="actions" title="Quick Actions" aria-label="Quick Actions" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/>
+                    </svg>
+                </button>
+                <button class="nav-item" data-view="productivity" title="Productivity" aria-label="Productivity" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3.5" y="5" width="17" height="16" rx="3"/>
+                        <path d="M8 3v4M16 3v4M3.5 11h17M8.5 15.5l2 2 4-4.5"/>
+                    </svg>
+                </button>
+                <button class="nav-item" data-view="focus" title="Focus" aria-label="Focus" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="13" r="8"/>
+                        <path d="M12 9.5V13l2.5 2.5M9.5 2.5h5"/>
+                    </svg>
+                </button>
+                <button class="nav-item" data-view="system" title="System" aria-label="System" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="4" y="4" width="16" height="16" rx="3"/>
+                        <path d="M9 4v16M4 9.5h5"/>
+                    </svg>
+                </button>
+                <button class="nav-item" data-view="activity" title="Activity" aria-label="Activity" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>
+                    </svg>
+                </button>
+            </nav>
 
+            <div class="layout" id="dash-views">
+
+                <!-- DI-2 view: CONVERSATION (default; existing content unchanged) -->
+                <section class="dash-view is-active" data-view="conversation" id="view-conversation">
                 <aside class="rail" id="terminal-sidebar">
                     <div class="stage standby-mode" id="hud-stage" title="L.E.O. Neural Core">
                         <svg class="orb" viewBox="0 0 240 240" aria-hidden="true">
@@ -1372,6 +1517,75 @@
                         </form>
                     </div>
                 </main>
+                </section>
+
+                <!-- DI-2 view: QUICK ACTIONS (structural placeholder) -->
+                <section class="dash-view" data-view="actions" id="view-actions" hidden>
+                    <div class="placeholder-view">
+                        <div class="placeholder-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/>
+                            </svg>
+                        </div>
+                        <div class="placeholder-title">Quick Actions</div>
+                        <div class="placeholder-desc">One-tap shortcuts for apps, websites, files and common commands will live here.</div>
+                    </div>
+                </section>
+
+                <!-- DI-2 view: PRODUCTIVITY (structural placeholder) -->
+                <section class="dash-view" data-view="productivity" id="view-productivity" hidden>
+                    <div class="placeholder-view">
+                        <div class="placeholder-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3.5" y="5" width="17" height="16" rx="3"/>
+                                <path d="M8 3v4M16 3v4M3.5 11h17M8.5 15.5l2 2 4-4.5"/>
+                            </svg>
+                        </div>
+                        <div class="placeholder-title">Productivity</div>
+                        <div class="placeholder-desc">Tasks, reminders and your calendar will be managed from this panel.</div>
+                    </div>
+                </section>
+
+                <!-- DI-2 view: FOCUS (structural placeholder) -->
+                <section class="dash-view" data-view="focus" id="view-focus" hidden>
+                    <div class="placeholder-view">
+                        <div class="placeholder-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="13" r="8"/>
+                                <path d="M12 9.5V13l2.5 2.5M9.5 2.5h5"/>
+                            </svg>
+                        </div>
+                        <div class="placeholder-title">Focus</div>
+                        <div class="placeholder-desc">A Pomodoro timer, stopwatch and countdown will sit here when ready.</div>
+                    </div>
+                </section>
+
+                <!-- DI-2 view: SYSTEM (structural placeholder) -->
+                <section class="dash-view" data-view="system" id="view-system" hidden>
+                    <div class="placeholder-view">
+                        <div class="placeholder-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="4" y="4" width="16" height="16" rx="3"/>
+                                <path d="M9 4v16M4 9.5h5"/>
+                            </svg>
+                        </div>
+                        <div class="placeholder-title">System</div>
+                        <div class="placeholder-desc">A fuller view of CPU, memory, battery and network activity is planned here.</div>
+                    </div>
+                </section>
+
+                <!-- DI-2 view: ACTIVITY (structural placeholder) -->
+                <section class="dash-view" data-view="activity" id="view-activity" hidden>
+                    <div class="placeholder-view">
+                        <div class="placeholder-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>
+                            </svg>
+                        </div>
+                        <div class="placeholder-title">Activity</div>
+                        <div class="placeholder-desc">Live progress of L.E.O. operations — synthesis, vision, commands — will stream here.</div>
+                    </div>
+                </section>
 
             </div>
         </div>
@@ -1827,6 +2041,44 @@
                 const ease = st === 'standby' ? 0.06 : 0.38;
                 wfLevels[i] += (target - wfLevels[i]) * ease;
                 b.style.height = Math.max(4, Math.min(100, wfLevels[i])) + '%';
+            });
+        }
+
+        /* ==============================
+           DI-2: DASHBOARD VIEW SWITCHING
+           ============================== */
+        const dashNav = document.getElementById('dash-nav');
+        const dashViews = Array.from(document.querySelectorAll('.dash-view'));
+        let currentView = 'conversation';
+
+        function switchView(name) {
+            if (!name || name === currentView) return;
+
+            const target = dashViews.find(v => v.dataset.view === name);
+            if (!target) return;
+
+            currentView = name;
+
+            dashViews.forEach(v => {
+                const active = v.dataset.view === name;
+                v.hidden = !active;
+                v.classList.toggle('is-active', active);
+            });
+
+            dashNav.querySelectorAll('.nav-item').forEach(btn => {
+                const active = btn.dataset.view === name;
+                btn.classList.toggle('is-active', active);
+                btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+        }
+
+        if (dashNav) {
+            dashNav.addEventListener('click', (e) => {
+                const btn = e.target.closest('.nav-item');
+                if (btn) {
+                    e.stopPropagation();
+                    switchView(btn.dataset.view);
+                }
             });
         }
 
