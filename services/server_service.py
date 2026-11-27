@@ -30,6 +30,7 @@ from services.hud_events import register_subscriber, unregister_subscriber, subs
 from services.agent_service import process_agent_command, process_agent_command_stream
 from services.audio_service import speak, SpeechSession, extract_complete_sentences
 from services.vision_service import capture_screen_b64, analyze_screen_with_gemini
+from services import quick_action_service
 
 # Suppress Werkzeug HTTP request logging
 logging.getLogger('werkzeug').setLevel(logging.ERROR)
@@ -451,6 +452,24 @@ def trigger_vision():
 def get_hud_status():
     """Poll endpoint used by frontend to sync animation state and dialogue."""
     return jsonify(state_machine.get_snapshot())
+
+
+# ==============================================================================
+# DI-3: QUICK ACTIONS — allowlisted shortcut registry endpoints
+# ==============================================================================
+
+@app.route('/quick_actions/catalog', methods=['GET'])
+def quick_actions_catalog():
+    """Allowlisted Quick Actions catalog (built-ins + validated custom shortcuts)."""
+    return jsonify(quick_action_service.get_catalog())
+
+
+@app.route('/quick_actions/execute', methods=['POST'])
+def quick_actions_execute():
+    """Execute a single allowlisted action id. Unknown ids are rejected."""
+    data = request.json or {}
+    result = quick_action_service.execute_action(data.get('action_id', ''))
+    return jsonify(result)
 
 
 @app.route('/get_telemetry', methods=['GET'])

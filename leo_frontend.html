@@ -774,6 +774,111 @@
         }
 
         /* ==============================
+           DI-3 QUICK ACTIONS
+           ============================== */
+        .qa-scroll {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            padding: 14px 20px 16px;
+            position: relative;
+        }
+
+        .qa-inner {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .qa-cat-label {
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: var(--text-3);
+            padding: 2px 2px 0;
+        }
+
+        .qa-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+            gap: 8px;
+        }
+
+        .qa-btn {
+            appearance: none;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.025);
+            border-radius: 10px;
+            padding: 10px 8px 9px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            color: var(--text-2);
+            font-family: inherit;
+            font-size: 11px;
+            font-weight: 500;
+            line-height: 1.2;
+            text-align: center;
+            cursor: pointer;
+            min-height: 62px;
+            justify-content: center;
+            transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease, color 0.15s ease;
+        }
+
+        .qa-btn svg { width: 18px; height: 18px; flex: none; color: var(--text-3); transition: color 0.15s ease; }
+
+        .qa-btn:hover { background: rgba(255, 255, 255, 0.06); border-color: var(--line-2); color: var(--text-1); }
+        .qa-btn:hover svg { color: var(--state); }
+
+        .qa-btn:focus-visible { outline: 1px solid var(--state); outline-offset: 2px; }
+
+        .qa-btn:active { transform: scale(0.96); }
+
+        .qa-btn.is-busy { opacity: 0.55; pointer-events: none; }
+
+        .qa-btn.is-error { border-color: rgba(248, 113, 113, 0.55); }
+        .qa-btn.is-error svg { color: rgba(248, 113, 113, 0.85); }
+
+        .qa-empty {
+            font-size: 11.5px;
+            color: var(--text-3);
+            padding: 2px 2px 0;
+            font-style: italic;
+        }
+
+        .qa-toast {
+            position: absolute;
+            left: 50%;
+            bottom: 12px;
+            transform: translateX(-50%);
+            max-width: 86%;
+            padding: 7px 14px;
+            border-radius: 8px;
+            border: 1px solid var(--line-2);
+            background: rgba(10, 10, 12, 0.94);
+            color: var(--text-2);
+            font-size: 11.5px;
+            line-height: 1.4;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+            animation: qaToastIn 0.18s ease;
+        }
+
+        .qa-toast.is-error {
+            border-color: rgba(248, 113, 113, 0.55);
+            color: #fca5a5;
+        }
+
+        @keyframes qaToastIn {
+            from { opacity: 0; transform: translate(-50%, 5px); }
+            to { opacity: 1; transform: translate(-50%, 0); }
+        }
+
+        /* ==============================
            LEFT RAIL — PRESENCE
            ============================== */
         .rail {
@@ -1519,16 +1624,13 @@
                 </main>
                 </section>
 
-                <!-- DI-2 view: QUICK ACTIONS (structural placeholder) -->
+                <!-- DI-3 view: QUICK ACTIONS (functional shortcut center) -->
                 <section class="dash-view" data-view="actions" id="view-actions" hidden>
-                    <div class="placeholder-view">
-                        <div class="placeholder-icon" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/>
-                            </svg>
+                    <div class="qa-scroll">
+                        <div class="qa-inner" id="qa-root">
+                            <!-- categories rendered by JS from the allowlisted catalog -->
                         </div>
-                        <div class="placeholder-title">Quick Actions</div>
-                        <div class="placeholder-desc">One-tap shortcuts for apps, websites, files and common commands will live here.</div>
+                        <div class="qa-toast" id="qa-toast" role="status" aria-live="polite" hidden></div>
                     </div>
                 </section>
 
@@ -2081,6 +2183,177 @@
                 }
             });
         }
+
+        /* ==============================
+           DI-3: QUICK ACTIONS
+           ============================== */
+        const QA_ICONS = {
+            chrome: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 3a9 9 0 0 1 7.8 4.5H12M3.5 9.5A9 9 0 0 0 8 20.5l3.5-6M20.8 9.5a9 9 0 0 1-6.3 11"/>',
+            code: '<path d="m9 9-4 4 4 4"/><path d="m15 9 4 4-4 4"/>',
+            folder: '<path d="M3.5 7.5c0-1.1.9-2 2-2h4l2 2.5h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11Z"/>',
+            doc: '<path d="M7 3h7l4 4v14H7V3Z"/><path d="M14 3v4h4"/>',
+            calc: '<rect x="5.5" y="3.5" width="13" height="17" rx="2.5"/><path d="M8.5 7.5h7M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/>',
+            terminal: '<path d="m5 7 4 4-4 4"/><path d="M12 16h7"/>',
+            word: '<path d="M14 3H7v18h10V6l-3-3Z"/><path d="M10 11.5v4M13.5 11.5v4"/>',
+            excel: '<path d="M14 3H7v18h10V6l-3-3Z"/><path d="M10 11l4 4M14 11l-4 4"/>',
+            ppt: '<path d="M14 3H7v18h10V6l-3-3Z"/><rect x="10" y="11" width="4.5" height="4.5"/>',
+            web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 3.8 5.6 3.8 9S14.5 18.5 12 21c-2.5-2.5-3.8-5.6-3.8-9S9.5 5.5 12 3Z"/>',
+            youtube: '<rect x="3" y="6.5" width="18" height="11" rx="3"/><path d="m10.5 9.5 5 2.5-5 2.5v-5Z"/>',
+            github: '<path d="M12 3a9 9 0 0 0-2.85 17.54c.45.08.62-.2.62-.44v-1.54c-2.5.54-3.03-1.2-3.03-1.2-.4-1.05-1.02-1.33-1.02-1.33-.83-.57.07-.56.07-.56.93.06 1.42.95 1.42.95.83 1.4 2.16 1 2.68.77.08-.6.32-1 .58-1.24-2-.22-4.1-1-4.1-4.44 0-.98.35-1.79.93-2.42-.1-.23-.4-1.15.08-2.4 0 0 .76-.24 2.48.92a8.6 8.6 0 0 1 4.52 0c1.72-1.16 2.48-.92 2.48-.92.48 1.25.18 2.17.1 2.4.58.63.92 1.44.92 2.42 0 3.45-2.1 4.22-4.1 4.44.32.28.6.82.6 1.66v2.46c0 .24.17.52.63.44A9 9 0 0 0 12 3Z"/>',
+            mail: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="m4.5 7.5 7.5 5.5 7.5-5.5"/>',
+            chat: '<path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z"/>',
+            wa: '<path d="M12 3.5a8.5 8.5 0 0 0-7.3 12.8L3.5 20.5l4.3-1.1A8.5 8.5 0 1 0 12 3.5Z"/><path d="M9 8.8c.6 2.6 3.6 5.6 6.2 6.2l1-1.6-2-1.2-1 .7c-.8-.4-1.7-1.3-2.1-2.1l.7-1-1.2-2-1.6 1Z"/>',
+            volup: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>',
+            voldown: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="M16.5 9.5a4 4 0 0 1 0 5"/>',
+            mute: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>',
+            custom: '<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/>'
+        };
+
+        const QA_CATEGORIES = [
+            { key: 'applications', label: 'Applications' },
+            { key: 'websites', label: 'Websites' },
+            { key: 'folders', label: 'Files & Folders' },
+            { key: 'controls', label: 'System Controls' },
+            { key: 'custom', label: 'Custom Shortcuts' }
+        ];
+
+        const qaRoot = document.getElementById('qa-root');
+        const qaToast = document.getElementById('qa-toast');
+        let qaCatalog = null;
+        let qaLoaded = false;
+        let qaToastTimer = null;
+
+        function qaIcon(iconKey) {
+            const path = QA_ICONS[iconKey] || QA_ICONS.custom;
+            return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + path + '</svg>';
+        }
+
+        function qaGuessIcon(item) {
+            const id = String(item.id || '');
+            if (id === 'app_chrome') return 'chrome';
+            if (id === 'app_vscode') return 'code';
+            if (id === 'app_terminal' || id === 'app_cmd') return 'terminal';
+            if (id === 'app_calculator') return 'calc';
+            if (id === 'app_word') return 'word';
+            if (id === 'app_excel') return 'excel';
+            if (id === 'app_powerpoint') return 'ppt';
+            if (id === 'app_notepad' || id === 'app_explorer') return 'doc';
+            if (id === 'web_youtube') return 'youtube';
+            if (id === 'web_github') return 'github';
+            if (id === 'web_gmail') return 'mail';
+            if (id === 'web_chatgpt') return 'chat';
+            if (id === 'web_whatsapp') return 'wa';
+            if (id.startsWith('web_')) return 'web';
+            if (id.startsWith('folder_')) return 'folder';
+            if (id === 'vol_up') return 'volup';
+            if (id === 'vol_down') return 'voldown';
+            if (id === 'vol_mute') return 'mute';
+            return 'custom';
+        }
+
+        function qaEscape(text) {
+            const div = document.createElement('div');
+            div.textContent = String(text);
+            return div.innerHTML;
+        }
+
+        function renderQuickActions(catalog) {
+            if (!qaRoot) return;
+            qaRoot.innerHTML = '';
+            QA_CATEGORIES.forEach(cat => {
+                const items = Array.isArray(catalog[cat.key]) ? catalog[cat.key] : [];
+                const label = document.createElement('div');
+                label.className = 'qa-cat-label';
+                label.textContent = cat.label;
+                qaRoot.appendChild(label);
+
+                if (!items.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'qa-empty';
+                    empty.textContent = 'No shortcuts configured yet.';
+                    qaRoot.appendChild(empty);
+                    return;
+                }
+
+                const grid = document.createElement('div');
+                grid.className = 'qa-grid';
+                items.forEach(item => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'qa-btn';
+                    btn.dataset.actionId = item.id;
+                    btn.title = item.label;
+                    btn.setAttribute('aria-label', item.label);
+                    btn.innerHTML = qaIcon(qaGuessIcon(item)) + '<span>' + qaEscape(item.label) + '</span>';
+                    grid.appendChild(btn);
+                });
+                qaRoot.appendChild(grid);
+            });
+        }
+
+        function showQaToast(message, isError) {
+            if (!qaToast) return;
+            qaToast.hidden = false;
+            qaToast.textContent = String(message || '');
+            qaToast.classList.toggle('is-error', !!isError);
+            if (qaToastTimer) clearTimeout(qaToastTimer);
+            qaToastTimer = setTimeout(() => { qaToast.hidden = true; }, 3200);
+        }
+
+        async function ensureQuickActionsLoaded() {
+            if (qaLoaded) return;
+            qaLoaded = true;
+            try {
+                const res = await fetch('/quick_actions/catalog');
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                qaCatalog = await res.json();
+                renderQuickActions(qaCatalog);
+            } catch (e) {
+                qaLoaded = false;
+                if (qaRoot) qaRoot.innerHTML = '<div class="qa-empty">Could not load Quick Actions. ' + qaEscape(e.message) + '</div>';
+            }
+        }
+
+        async function executeQuickAction(btn) {
+            const actionId = btn.dataset.actionId;
+            if (!actionId || btn.classList.contains('is-busy')) return;
+
+            btn.classList.add('is-busy');
+            btn.classList.remove('is-error');
+
+            try {
+                const res = await fetch('/quick_actions/execute', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action_id: actionId })
+                });
+                const data = await res.json();
+                showQaToast(data.message || (data.ok ? 'Done.' : 'Action failed.'), !data.ok);
+                if (!data.ok) btn.classList.add('is-error');
+            } catch (e) {
+                showQaToast('Action failed: ' + e.message, true);
+                btn.classList.add('is-error');
+            } finally {
+                btn.classList.remove('is-busy');
+            }
+        }
+
+        if (qaRoot) {
+            qaRoot.addEventListener('click', (e) => {
+                const btn = e.target.closest('.qa-btn');
+                if (btn) {
+                    e.stopPropagation();
+                    executeQuickAction(btn);
+                }
+            });
+        }
+
+        // Hook: load catalog the first time the Quick Actions view opens.
+        const _origSwitchView = switchView;
+        switchView = function (name) {
+            _origSwitchView(name);
+            if (name === 'actions') ensureQuickActionsLoaded();
+        };
 
         applyExpandedState(false);
         applyState('standby');
