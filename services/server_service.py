@@ -14,6 +14,7 @@ import time
 import queue
 import string
 import asyncio
+import platform
 import tempfile
 import threading
 import logging
@@ -495,6 +496,125 @@ def get_telemetry():
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+# ==============================================================================
+# DI-4: SYSTEM MONITOR — additive telemetry fields for the System view
+# ==============================================================================
+
+# Network speed baseline: first call primes the counters and returns null rates
+# so the frontend never renders a misleading instant speed.
+_net_last = {"bytes_sent": None, "bytes_recv": None, "ts": None}
+_NET_LOCK = threading.Lock()
+
+
+def _system_metrics() -> dict:
+    """Collect additive metrics for the System view. Best-effort per metric:
+    any single failing sensor yields null for that metric only."""
+    metrics: dict = {
+        "cpu_cores": None,
+        "cpu_name": None,
+        "mem_used": None,
+        "mem_total": None,
+        "mem_available": None,
+        "battery_status": None,
+        "battery_secsleft": None,
+        "disks": [],
+        "net_down": None,
+        "net_up": None,
+        "net_connected": None,
+        "uptime_secs": None,
+    }
+
+    try:
+        metrics["cpu_cores"] = psutil.cpu_count(logical=True)
+    except Exception:
+        pass
+
+    try:
+        if getattr(sys, "platform", "").startswith("win"):
+            metrics["cpu_name"] = platform.processor() or None
+        else:
+            metrics["cpu_name"] = platform.processor() or None
+    except Exception:
+        pass
+
+    try:
+        mem = psutil.virtual_memory()
+        metrics["mem_used"] = mem.used
+        metrics["mem_total"] = mem.total
+        metrics["mem_available"] = mem.available
+    except Exception:
+        pass
+
+    try:
+        battery = psutil.sensors_battery()
+        if battery is not None:
+            metrics["battery_status"] = "charging" if battery.power_plugged else "discharging"
+            metrics["battery_secsleft"] = battery.secsleft if battery.secsleft and battery.secsleft > 0 else None
+    except Exception:
+        pass
+
+    try:
+        disks = []
+        for part in psutil.disk_partitions(all=False):
+            if 'cdrom' in part.opts or not part.fstype:
+                continue
+            try:
+                usage = psutil.disk_usage(part.mountpoint)
+                disks.append({
+                    "device": part.device,
+                    "mount": part.mountpoint,
+                    "used": usage.used,
+                    "total": usage.total,
+                    "percent": usage.percent,
+                })
+            except (PermissionError, OSError):
+                continue
+        metrics["disks"] = disks[:4]
+    except Exception:
+        pass
+
+    with _NET_LOCK:
+        try:
+            net = psutil.net_io_counters()
+            now = time.monotonic()
+            if _net_last["bytes_sent"] is not None:
+                dt = now - _net_last["ts"]
+                if dt >= 0.5:
+                    down = max(0, net.bytes_recv - _net_last["bytes_recv"]) / dt
+                    up = max(0, net.bytes_sent - _net_last["bytes_sent"]) / dt
+                    metrics["net_down"] = down
+                    metrics["net_up"] = up
+                    _net_last["bytes_sent"] = net.bytes_sent
+                    _net_last["bytes_recv"] = net.bytes_recv
+                    _net_last["ts"] = now
+            else:
+                _net_last["bytes_sent"] = net.bytes_sent
+                _net_last["bytes_recv"] = net.bytes_recv
+                _net_last["ts"] = now
+        except Exception:
+            pass
+
+    try:
+        metrics["net_connected"] = psutil.net_if_stats() and any(s.isup for s in psutil.net_if_stats().values())
+    except Exception:
+        pass
+
+    try:
+        metrics["uptime_secs"] = max(0, time.time() - psutil.boot_time())
+    except Exception:
+        pass
+
+    return metrics
+
+
+@app.route('/system_metrics', methods=['GET'])
+def system_metrics():
+    """DI-4 additive endpoint for the System view (disks, network rates,
+    uptime, memory details). Separate from /get_telemetry so the existing
+    response and its consumers stay byte-identical."""
+    return jsonify(_system_metrics())
 
 
 # ==============================================================================

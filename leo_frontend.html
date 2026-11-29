@@ -879,6 +879,135 @@
         }
 
         /* ==============================
+           DI-4 SYSTEM MONITOR
+           ============================== */
+        .sys-scroll {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            padding: 14px 20px 16px;
+        }
+
+        .sys-inner {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .sys-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        .sys-card {
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.02);
+            border-radius: 12px;
+            padding: 12px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            min-width: 0;
+        }
+
+        .sys-card-wide { grid-column: 1 / -1; }
+
+        .sys-card-head {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .sys-card-title {
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: var(--text-3);
+        }
+
+        .sys-card-value {
+            font-family: var(--font-display);
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--text-1);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .sys-meter {
+            height: 4px;
+            border-radius: 2px;
+            background: rgba(255, 255, 255, 0.06);
+            overflow: hidden;
+        }
+
+        .sys-meter i {
+            display: block;
+            height: 100%;
+            width: 0%;
+            border-radius: 2px;
+            background: var(--state, rgba(255, 255, 255, 0.7));
+            transition: width 0.5s ease;
+        }
+
+        .sys-sub {
+            font-size: 11px;
+            color: var(--text-3);
+            line-height: 1.45;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .sys-sub.is-unavailable { font-style: italic; }
+
+        .sys-disk-extra {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .sys-disk-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 10.5px;
+            color: var(--text-3);
+        }
+
+        .sys-disk-row .sys-disk-name { min-width: 34px; color: var(--text-2); }
+        .sys-disk-row .sys-meter { flex: 1; height: 3px; }
+
+        .sys-net {
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.02);
+            border-radius: 12px;
+            padding: 10px 14px;
+        }
+
+        .sys-net-row {
+            display: flex;
+            align-items: center;
+            gap: 18px;
+            font-size: 12px;
+            color: var(--text-2);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .sys-net-dir { color: var(--text-3); margin-right: 5px; }
+        .sys-net-status { margin-left: auto; color: var(--text-3); font-size: 11px; }
+        .sys-net-status.is-up { color: rgba(134, 239, 172, 0.85); }
+        .sys-net-status.is-down { color: rgba(248, 113, 113, 0.85); }
+
+        .sys-uptime {
+            font-size: 11px;
+            color: var(--text-3);
+            text-align: center;
+            padding-bottom: 2px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* ==============================
            LEFT RAIL — PRESENCE
            ============================== */
         .rail {
@@ -1662,17 +1791,54 @@
                     </div>
                 </section>
 
-                <!-- DI-2 view: SYSTEM (structural placeholder) -->
+                <!-- DI-4 view: SYSTEM (live monitor dashboard) -->
                 <section class="dash-view" data-view="system" id="view-system" hidden>
-                    <div class="placeholder-view">
-                        <div class="placeholder-icon" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                <rect x="4" y="4" width="16" height="16" rx="3"/>
-                                <path d="M9 4v16M4 9.5h5"/>
-                            </svg>
+                    <div class="sys-scroll">
+                        <div class="sys-inner" id="sys-root">
+                            <div class="sys-grid">
+                                <div class="sys-card sys-card-wide" id="sys-cpu-card">
+                                    <div class="sys-card-head">
+                                        <span class="sys-card-title">CPU</span>
+                                        <span class="sys-card-value" id="sys-cpu-val">—</span>
+                                    </div>
+                                    <div class="sys-meter"><i id="sys-cpu-bar"></i></div>
+                                    <div class="sys-sub" id="sys-cpu-sub">Collecting…</div>
+                                </div>
+                                <div class="sys-card sys-card-wide" id="sys-mem-card">
+                                    <div class="sys-card-head">
+                                        <span class="sys-card-title">Memory</span>
+                                        <span class="sys-card-value" id="sys-mem-val">—</span>
+                                    </div>
+                                    <div class="sys-meter"><i id="sys-mem-bar"></i></div>
+                                    <div class="sys-sub" id="sys-mem-sub">Collecting…</div>
+                                </div>
+                                <div class="sys-card">
+                                    <div class="sys-card-head">
+                                        <span class="sys-card-title">Battery</span>
+                                        <span class="sys-card-value" id="sys-bat-val">—</span>
+                                    </div>
+                                    <div class="sys-meter"><i id="sys-bat-bar"></i></div>
+                                    <div class="sys-sub" id="sys-bat-sub">Collecting…</div>
+                                </div>
+                                <div class="sys-card" id="sys-disk-card">
+                                    <div class="sys-card-head">
+                                        <span class="sys-card-title">Storage</span>
+                                        <span class="sys-card-value" id="sys-disk-val">—</span>
+                                    </div>
+                                    <div class="sys-meter"><i id="sys-disk-bar"></i></div>
+                                    <div class="sys-sub" id="sys-disk-sub">Collecting…</div>
+                                    <div class="sys-disk-extra" id="sys-disk-extra"></div>
+                                </div>
+                            </div>
+                            <div class="sys-net" id="sys-net-card">
+                                <div class="sys-net-row">
+                                    <span class="sys-net-item"><span class="sys-net-dir">↓</span><span id="sys-net-down">—</span></span>
+                                    <span class="sys-net-item"><span class="sys-net-dir">↑</span><span id="sys-net-up">—</span></span>
+                                    <span class="sys-net-item sys-net-status" id="sys-net-status">—</span>
+                                </div>
+                            </div>
+                            <div class="sys-uptime" id="sys-uptime">Uptime —</div>
                         </div>
-                        <div class="placeholder-title">System</div>
-                        <div class="placeholder-desc">A fuller view of CPU, memory, battery and network activity is planned here.</div>
                     </div>
                 </section>
 
@@ -2124,6 +2290,188 @@
                 window.clearInterval(telemetryTimer);
                 telemetryTimer = null;
             }
+            updateSystemPolling();
+        }
+
+        /* ==============================
+           DI-4: SYSTEM MONITOR
+           Polls /system_metrics only while the dashboard is expanded AND
+           the System view is active. 2s interval, single interval, in-flight
+           guard, immediate fresh sample on (re)open. First network sample
+           primes counters server-side (null rates) so no misleading speed.
+           ============================== */
+        const SYS = {
+            timer: null,
+            busy: false,
+            lastNetTs: 0
+        };
+
+        function sysFmtBytes(bytesPerSec) {
+            if (bytesPerSec === null || bytesPerSec === undefined || !isFinite(bytesPerSec) || bytesPerSec < 0) return '—';
+            const units = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+            let v = bytesPerSec, u = 0;
+            while (v >= 1024 && u < units.length - 1) { v /= 1024; u++; }
+            return (v >= 100 ? Math.round(v) : v.toFixed(1)) + ' ' + units[u];
+        }
+
+        function sysFmtSize(bytes) {
+            if (bytes === null || bytes === undefined || !isFinite(bytes) || bytes < 0) return '—';
+            const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+            let v = bytes, u = 0;
+            while (v >= 1024 && u < units.length - 1) { v /= 1024; u++; }
+            return (v >= 100 ? Math.round(v) : v.toFixed(1)) + ' ' + units[u];
+        }
+
+        function sysFmtUptime(secs) {
+            if (secs === null || secs === undefined || !isFinite(secs) || secs < 0) return 'Uptime —';
+            const d = Math.floor(secs / 86400);
+            const h = Math.floor((secs % 86400) / 3600);
+            const m = Math.floor((secs % 3600) / 60);
+            if (d > 0) return 'Uptime ' + d + 'd ' + h + 'h';
+            if (h > 0) return 'Uptime ' + h + 'h ' + m + 'm';
+            return 'Uptime ' + m + 'm';
+        }
+
+        function sysFmtSecsLeft(secs) {
+            if (!secs || secs <= 0 || !isFinite(secs)) return '';
+            const h = Math.floor(secs / 3600);
+            const m = Math.floor((secs % 3600) / 60);
+            if (h > 0) return h + 'h ' + m + 'm remaining';
+            return m + 'm remaining';
+        }
+
+        function sysSetUnavailable(idText, idBar, idSub, msg) {
+            const elText = document.getElementById(idText);
+            const elBar = document.getElementById(idBar);
+            const elSub = document.getElementById(idSub);
+            if (elText) elText.textContent = '—';
+            if (elBar) elBar.style.width = '0%';
+            if (elSub) { elSub.textContent = msg; elSub.classList.add('is-unavailable'); }
+        }
+
+        async function pollSystemMetrics() {
+            if (SYS.busy) return;
+            SYS.busy = true;
+            try {
+                const res = await fetch('/system_metrics');
+                if (!res.ok) return;
+                const d = await res.json();
+
+                // CPU
+                if (typeof d.cpu_cores === 'number' || d.cpu_name) {
+                    const elVal = document.getElementById('sys-cpu-val');
+                    const elBar = document.getElementById('sys-cpu-bar');
+                    const elSub = document.getElementById('sys-cpu-sub');
+                    const pct = (typeof d.cpu === 'number') ? d.cpu : null;
+                    if (elVal && pct !== null) elVal.textContent = Math.round(pct) + '%';
+                    if (elBar && pct !== null) elBar.style.width = Math.min(100, Math.max(0, pct)) + '%';
+                    if (elSub) {
+                        elSub.classList.remove('is-unavailable');
+                        const name = d.cpu_name ? String(d.cpu_name).split('@')[0].trim() : '';
+                        elSub.textContent = (name ? name : 'Processor') + (d.cpu_cores ? ' · ' + d.cpu_cores + ' threads' : '');
+                    }
+                }
+
+                // Memory
+                if (typeof d.mem_total === 'number' && d.mem_total > 0) {
+                    const elVal = document.getElementById('sys-mem-val');
+                    const elBar = document.getElementById('sys-mem-bar');
+                    const elSub = document.getElementById('sys-mem-sub');
+                    const pct = (typeof d.ram === 'number') ? d.ram : (d.mem_used / d.mem_total * 100);
+                    if (elVal) elVal.textContent = Math.round(pct) + '%';
+                    if (elBar) elBar.style.width = Math.min(100, Math.max(0, pct)) + '%';
+                    if (elSub) {
+                        elSub.classList.remove('is-unavailable');
+                        elSub.textContent = sysFmtSize(d.mem_used) + ' used · ' + sysFmtSize(d.mem_available) + ' available · ' + sysFmtSize(d.mem_total) + ' total';
+                    }
+                }
+
+                // Battery
+                if (d.battery_status) {
+                    const elVal = document.getElementById('sys-bat-val');
+                    const elBar = document.getElementById('sys-bat-bar');
+                    const elSub = document.getElementById('sys-bat-sub');
+                    const pct = (typeof d.battery === 'number') ? d.battery : null;
+                    if (elVal && pct !== null) elVal.textContent = Math.round(pct) + '%';
+                    if (elBar && pct !== null) elBar.style.width = Math.min(100, Math.max(0, pct)) + '%';
+                    if (elSub) {
+                        elSub.classList.remove('is-unavailable');
+                        const charging = d.battery_status === 'charging';
+                        const remain = charging ? '' : ' · ' + sysFmtSecsLeft(d.battery_secsleft);
+                        elSub.textContent = (charging ? 'Charging' : 'On battery') + (pct !== null ? ' · ' + Math.round(pct) + '%' : '') + remain;
+                    }
+                } else if (d.battery_status === null) {
+                    sysSetUnavailable('sys-bat-val', 'sys-bat-bar', 'sys-bat-sub', 'No battery detected');
+                }
+
+                // Storage (primary drive headline + extras)
+                if (Array.isArray(d.disks) && d.disks.length) {
+                    const primary = d.disks[0];
+                    const elVal = document.getElementById('sys-disk-val');
+                    const elBar = document.getElementById('sys-disk-bar');
+                    const elSub = document.getElementById('sys-disk-sub');
+                    const elExtra = document.getElementById('sys-disk-extra');
+                    if (elVal) elVal.textContent = Math.round(primary.percent) + '%';
+                    if (elBar) elBar.style.width = Math.min(100, Math.max(0, primary.percent)) + '%';
+                    if (elSub) {
+                        elSub.classList.remove('is-unavailable');
+                        elSub.textContent = sysFmtSize(primary.used) + ' used of ' + sysFmtSize(primary.total) + ' (' + (primary.mount || primary.device || '') + ')';
+                    }
+                    if (elExtra) {
+                        elExtra.innerHTML = '';
+                        d.disks.slice(1).forEach(dk => {
+                            const row = document.createElement('div');
+                            row.className = 'sys-disk-row';
+                            const name = document.createElement('span');
+                            name.className = 'sys-disk-name';
+                            name.textContent = dk.mount || dk.device || '';
+                            const meter = document.createElement('div');
+                            meter.className = 'sys-meter';
+                            const fill = document.createElement('i');
+                            fill.style.width = Math.min(100, Math.max(0, dk.percent)) + '%';
+                            meter.appendChild(fill);
+                            const val = document.createElement('span');
+                            val.textContent = Math.round(dk.percent) + '%';
+                            row.appendChild(name); row.appendChild(meter); row.appendChild(val);
+                            elExtra.appendChild(row);
+                        });
+                    }
+                } else if (d.disks && d.disks.length === 0) {
+                    sysSetUnavailable('sys-disk-val', 'sys-disk-bar', 'sys-disk-sub', 'No storage information available');
+                }
+
+                // Network
+                const elDown = document.getElementById('sys-net-down');
+                const elUp = document.getElementById('sys-net-up');
+                const elStatus = document.getElementById('sys-net-status');
+                if (elDown) elDown.textContent = sysFmtBytes(d.net_down);
+                if (elUp) elUp.textContent = sysFmtBytes(d.net_up);
+                if (elStatus) {
+                    elStatus.classList.remove('is-up', 'is-down');
+                    if (d.net_connected === true) { elStatus.textContent = 'Connected'; elStatus.classList.add('is-up'); }
+                    else if (d.net_connected === false) { elStatus.textContent = 'Offline'; elStatus.classList.add('is-down'); }
+                    else { elStatus.textContent = 'Status unknown'; }
+                }
+
+                // Uptime
+                const elUp2 = document.getElementById('sys-uptime');
+                if (elUp2) elUp2.textContent = sysFmtUptime(d.uptime_secs);
+            } catch (e) {
+                /* transient network error — keep last values, retry next tick */
+            } finally {
+                SYS.busy = false;
+            }
+        }
+
+        function updateSystemPolling() {
+            const shouldPoll = isExpanded && currentView === 'system';
+            if (shouldPoll && SYS.timer === null) {
+                pollSystemMetrics();          // immediate fresh sample on (re)open
+                SYS.timer = window.setInterval(pollSystemMetrics, 2000);
+            } else if (!shouldPoll && SYS.timer !== null) {
+                window.clearInterval(SYS.timer);
+                SYS.timer = null;
+            }
         }
 
         /* DI-1: waveform driver body, invoked by the gated wfTimer
@@ -2353,6 +2701,7 @@
         switchView = function (name) {
             _origSwitchView(name);
             if (name === 'actions') ensureQuickActionsLoaded();
+            updateSystemPolling();
         };
 
         applyExpandedState(false);
