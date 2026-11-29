@@ -1008,6 +1008,179 @@
         }
 
         /* ==============================
+           DI-5 FOCUS TIMER
+           ============================== */
+        .fx-scroll {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            padding: 14px 20px 16px;
+        }
+
+        .fx-inner {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .fx-progress-wrap {
+            position: relative;
+            width: 132px;
+            height: 132px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .fx-ring { width: 100%; height: 100%; transform: rotate(-90deg); }
+
+        .fx-ring-track {
+            fill: none;
+            stroke: rgba(255, 255, 255, 0.07);
+            stroke-width: 5;
+        }
+
+        .fx-ring-fill {
+            fill: none;
+            stroke: var(--state, rgba(255, 255, 255, 0.7));
+            stroke-width: 5;
+            stroke-linecap: round;
+            stroke-dasharray: 326.7;
+            stroke-dashoffset: 0;
+            transition: stroke-dashoffset 0.6s linear;
+        }
+
+        .fx-center {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+        }
+
+        .fx-time {
+            font-family: var(--font-display);
+            font-size: 27px;
+            font-weight: 600;
+            color: var(--text-1);
+            font-variant-numeric: tabular-nums;
+            letter-spacing: 0.02em;
+        }
+
+        .fx-state {
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: var(--text-3);
+        }
+
+        .fx-state.is-focusing { color: var(--state, var(--text-2)); }
+        .fx-state.is-completed { color: rgba(134, 239, 172, 0.9); }
+
+        .fx-presets {
+            display: flex;
+            gap: 6px;
+        }
+
+        .fx-preset {
+            appearance: none;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.025);
+            border-radius: 9px;
+            padding: 6px 12px;
+            font-family: inherit;
+            font-size: 11.5px;
+            font-weight: 500;
+            color: var(--text-2);
+            cursor: pointer;
+            transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+
+        .fx-preset:hover { background: rgba(255, 255, 255, 0.06); color: var(--text-1); }
+
+        .fx-preset.is-selected {
+            color: var(--text-1);
+            background: rgba(255, 255, 255, 0.07);
+            border-color: var(--line-2);
+        }
+
+        .fx-preset:focus-visible { outline: 1px solid var(--state); outline-offset: 2px; }
+
+        .fx-custom {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+        }
+
+        .fx-custom input {
+            width: 150px;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 9px;
+            padding: 6px 10px;
+            font-family: inherit;
+            font-size: 11.5px;
+            color: var(--text-1);
+            outline: none;
+        }
+
+        .fx-custom input::placeholder { color: var(--text-3); }
+        .fx-custom input:focus { border-color: var(--line-2); }
+
+        .fx-btn {
+            appearance: none;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 9px;
+            padding: 7px 14px;
+            font-family: inherit;
+            font-size: 11.5px;
+            font-weight: 500;
+            color: var(--text-2);
+            cursor: pointer;
+            transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+        }
+
+        .fx-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); color: var(--text-1); }
+        .fx-btn:disabled { opacity: 0.35; cursor: default; }
+        .fx-btn:focus-visible { outline: 1px solid var(--state); outline-offset: 2px; }
+
+        .fx-btn-primary {
+            background: rgba(255, 255, 255, 0.09);
+            border-color: var(--line-2);
+            color: var(--text-1);
+        }
+
+        .fx-btn-danger { border-color: rgba(248, 113, 113, 0.5); color: #fca5a5; }
+
+        .fx-confirm {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 11.5px;
+            color: var(--text-2);
+            border: 1px solid rgba(248, 113, 113, 0.35);
+            border-radius: 10px;
+            padding: 8px 12px;
+            background: rgba(248, 113, 113, 0.05);
+        }
+
+        .fx-controls { display: flex; gap: 8px; }
+
+        .fx-msg {
+            min-height: 16px;
+            font-size: 11.5px;
+            color: var(--text-3);
+            text-align: center;
+        }
+
+        .fx-msg.is-done { color: rgba(134, 239, 172, 0.9); }
+
+        /* ==============================
            LEFT RAIL — PRESENCE
            ============================== */
         .rail {
@@ -1777,17 +1950,43 @@
                     </div>
                 </section>
 
-                <!-- DI-2 view: FOCUS (structural placeholder) -->
+                <!-- DI-5 view: FOCUS (deadline-based focus timer) -->
                 <section class="dash-view" data-view="focus" id="view-focus" hidden>
-                    <div class="placeholder-view">
-                        <div class="placeholder-icon" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="12" cy="13" r="8"/>
-                                <path d="M12 9.5V13l2.5 2.5M9.5 2.5h5"/>
-                            </svg>
+                    <div class="fx-scroll">
+                        <div class="fx-inner">
+                            <div class="fx-progress-wrap">
+                                <svg class="fx-ring" viewBox="0 0 120 120" aria-hidden="true">
+                                    <circle class="fx-ring-track" cx="60" cy="60" r="52"/>
+                                    <circle class="fx-ring-fill" id="fx-ring-fill" cx="60" cy="60" r="52"/>
+                                </svg>
+                                <div class="fx-center">
+                                    <div class="fx-time" id="fx-time">25:00</div>
+                                    <div class="fx-state" id="fx-state">Ready</div>
+                                </div>
+                            </div>
+                            <div class="fx-presets" id="fx-presets">
+                                <button class="fx-preset is-selected" data-mins="15">15m</button>
+                                <button class="fx-preset" data-mins="25">25m</button>
+                                <button class="fx-preset" data-mins="45">45m</button>
+                                <button class="fx-preset" data-mins="60">60m</button>
+                            </div>
+                            <div class="fx-custom" id="fx-custom-row">
+                                <input type="number" min="1" max="180" step="1" id="fx-custom-input" placeholder="Custom (1–180 min)" aria-label="Custom duration in minutes">
+                                <button class="fx-btn fx-btn-ghost" id="fx-custom-apply">Set</button>
+                            </div>
+                            <div class="fx-confirm" id="fx-confirm" hidden>
+                                <span id="fx-confirm-text">Reset the running session?</span>
+                                <button class="fx-btn fx-btn-danger" id="fx-confirm-yes">Reset</button>
+                                <button class="fx-btn fx-btn-ghost" id="fx-confirm-no">Keep</button>
+                            </div>
+                            <div class="fx-controls" id="fx-controls">
+                                <button class="fx-btn fx-btn-primary" id="fx-start">Start</button>
+                                <button class="fx-btn" id="fx-pause" disabled>Pause</button>
+                                <button class="fx-btn" id="fx-resume" disabled>Resume</button>
+                                <button class="fx-btn" id="fx-reset" disabled>Reset</button>
+                            </div>
+                            <div class="fx-msg" id="fx-msg" role="status" aria-live="polite"></div>
                         </div>
-                        <div class="placeholder-title">Focus</div>
-                        <div class="placeholder-desc">A Pomodoro timer, stopwatch and countdown will sit here when ready.</div>
                     </div>
                 </section>
 
@@ -2473,6 +2672,291 @@
                 SYS.timer = null;
             }
         }
+
+        /* ==============================
+           DI-5: FOCUS TIMER
+           Deadline-based: remaining = max(0, endTs - Date.now()) so accuracy
+           never depends on interval frequency. State persists in
+           localStorage and survives view switches, collapse and restarts.
+           ============================== */
+        const FX_STORE_KEY = 'leo_focus_session';
+        const FX_RING_CIRCUM = 326.7;
+
+        const FX = {
+            state: 'ready',        // ready | focusing | paused | completed
+            durationMs: 25 * 60000,
+            endTs: null,           // absolute deadline while focusing
+            remainMs: 25 * 60000,  // remaining while paused/ready
+            timer: null,
+            completedNotified: false
+        };
+
+        const fxTime = document.getElementById('fx-time');
+        const fxState = document.getElementById('fx-state');
+        const fxRing = document.getElementById('fx-ring-fill');
+        const fxStart = document.getElementById('fx-start');
+        const fxPause = document.getElementById('fx-pause');
+        const fxResume = document.getElementById('fx-resume');
+        const fxReset = document.getElementById('fx-reset');
+        const fxMsg = document.getElementById('fx-msg');
+        const fxConfirm = document.getElementById('fx-confirm');
+        const fxConfirmText = document.getElementById('fx-confirm-text');
+        const fxPresets = document.getElementById('fx-presets');
+        const fxCustomInput = document.getElementById('fx-custom-input');
+        const fxCustomApply = document.getElementById('fx-custom-apply');
+
+        function fxValidateMinutes(v) {
+            const n = Number(v);
+            if (!isFinite(n) || n < 1 || n > 180) return null;
+            return Math.floor(n);
+        }
+
+        function fxPersist() {
+            try {
+                localStorage.setItem(FX_STORE_KEY, JSON.stringify({
+                    state: FX.state,
+                    durationMs: FX.durationMs,
+                    endTs: FX.endTs,
+                    remainMs: FX.remainMs
+                }));
+            } catch (e) { /* storage unavailable — session simply not restored */ }
+        }
+
+        function fxRestore() {
+            try {
+                const raw = localStorage.getItem(FX_STORE_KEY);
+                if (!raw) return;
+                const d = JSON.parse(raw);
+                if (!d || typeof d !== 'object') return;
+                if (typeof d.durationMs !== 'number' || !isFinite(d.durationMs) || d.durationMs < 60000 || d.durationMs > 180 * 60000) return;
+                FX.durationMs = d.durationMs;
+                FX.remainMs = (typeof d.remainMs === 'number' && isFinite(d.remainMs) && d.remainMs >= 0 && d.remainMs <= FX.durationMs)
+                    ? d.remainMs : FX.durationMs;
+                if (d.state === 'focusing' && typeof d.endTs === 'number' && isFinite(d.endTs)) {
+                    const remain = d.endTs - Date.now();
+                    if (remain > 0) {
+                        // Resume the deadline as-is — time that passed while the
+                        // app was closed still counts down.
+                        FX.state = 'focusing';
+                        FX.endTs = d.endTs;
+                        FX.completedNotified = false;
+                        fxStartTicker();
+                        return;
+                    }
+                    // Deadline already passed while closed: complete once.
+                    FX.state = 'completed';
+                    FX.remainMs = 0;
+                    FX.completedNotified = true;   // don't re-notify a stale session
+                    fxRender();
+                    return;
+                }
+                if (d.state === 'paused') { FX.state = 'paused'; fxRender(); return; }
+                if (d.state === 'completed') { FX.state = 'completed'; FX.remainMs = 0; FX.completedNotified = true; fxRender(); return; }
+                FX.state = 'ready';
+            } catch (e) {
+                /* malformed persisted data — fall back to defaults */
+                FX.state = 'ready';
+                FX.remainMs = FX.durationMs;
+                FX.endTs = null;
+                FX.completedNotified = false;
+                fxClearTicker();
+                fxRender();
+            }
+        }
+
+        function fxClearTicker() {
+            if (FX.timer !== null) { window.clearInterval(FX.timer); FX.timer = null; }
+        }
+
+        function fxStartTicker() {
+            fxClearTicker();
+            FX.timer = window.setInterval(fxTick, 500);
+            fxTick();
+        }
+
+        function fxTick() {
+            if (FX.state !== 'focusing' || FX.endTs === null) return;
+            const remain = FX.endTs - Date.now();
+            if (remain <= 0) {
+                FX.remainMs = 0;
+                fxRender();
+                fxFinish();
+                return;
+            }
+            FX.remainMs = remain;
+            fxRender();
+        }
+
+        function fxFinish() {
+            fxClearTicker();
+            FX.state = 'completed';
+            FX.endTs = null;
+            if (!FX.completedNotified) {
+                FX.completedNotified = true;
+                if (fxMsg) {
+                    fxMsg.textContent = 'Focus session complete — nice work.';
+                    fxMsg.classList.add('is-done');
+                }
+            }
+            fxPersist();
+            fxRender();
+        }
+
+        function fxFormat(ms) {
+            const totalSecs = Math.max(0, Math.floor(ms / 1000));
+            const m = Math.floor(totalSecs / 60);
+            const s = totalSecs % 60;
+            return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+        }
+
+        function fxRender() {
+            if (!fxTime) return;
+            const remain = FX.state === 'focusing'
+                ? Math.max(0, FX.endTs - Date.now())
+                : Math.max(0, FX.remainMs);
+            fxTime.textContent = fxFormat(remain);
+
+            if (fxState) {
+                fxState.classList.remove('is-focusing', 'is-completed');
+                if (FX.state === 'focusing') { fxState.textContent = 'Focusing'; fxState.classList.add('is-focusing'); }
+                else if (FX.state === 'paused') fxState.textContent = 'Paused';
+                else if (FX.state === 'completed') { fxState.textContent = 'Completed'; fxState.classList.add('is-completed'); }
+                else fxState.textContent = 'Ready';
+            }
+
+            if (fxRing) {
+                const progress = FX.durationMs > 0 ? 1 - (remain / FX.durationMs) : 0;
+                fxRing.style.strokeDashoffset = String(Math.max(0, Math.min(1, progress)) * FX_RING_CIRCUM);
+            }
+
+            if (fxStart) fxStart.disabled = FX.state !== 'ready' && FX.state !== 'completed';
+            if (fxPause) fxPause.disabled = FX.state !== 'focusing';
+            if (fxResume) fxResume.disabled = FX.state !== 'paused';
+            if (fxReset) fxReset.disabled = FX.state === 'ready' && remain === FX.durationMs;
+        }
+
+        function fxShowConfirm(presetMins) {
+            if (!fxConfirm) return fxApplyPreset(presetMins);   // no confirm UI -> degrade gracefully
+            FX.pendingPreset = presetMins;
+            fxConfirmText.textContent = 'Reset the running session to ' + presetMins + ' min?';
+            fxConfirm.hidden = false;
+        }
+
+        function fxApplyPreset(mins) {
+            FX.durationMs = mins * 60000;
+            FX.state = 'ready';
+            FX.endTs = null;
+            FX.remainMs = FX.durationMs;
+            FX.completedNotified = false;
+            if (fxMsg) { fxMsg.textContent = ''; fxMsg.classList.remove('is-done'); }
+            if (fxConfirm) fxConfirm.hidden = true;
+            fxClearTicker();
+            fxMarkSelectedPreset();
+            fxPersist();
+            fxRender();
+        }
+
+        function fxMarkSelectedPreset() {
+            if (!fxPresets) return;
+            fxPresets.querySelectorAll('.fx-preset').forEach(btn => {
+                btn.classList.toggle('is-selected', Number(btn.dataset.mins) * 60000 === FX.durationMs);
+            });
+        }
+
+        if (fxPresets) {
+            fxPresets.addEventListener('click', (e) => {
+                const btn = e.target.closest('.fx-preset');
+                if (!btn) return;
+                const mins = fxValidateMinutes(btn.dataset.mins);
+                if (mins === null) return;
+                if ((FX.state === 'focusing' || FX.state === 'paused') && mins * 60000 !== FX.durationMs) {
+                    fxShowConfirm(mins);           // never silently discard a live session
+                } else {
+                    fxApplyPreset(mins);
+                }
+            });
+        }
+
+        if (fxCustomApply) {
+            fxCustomApply.addEventListener('click', () => {
+                const mins = fxValidateMinutes(fxCustomInput.value);
+                if (mins === null) {
+                    if (fxMsg) { fxMsg.textContent = 'Enter a duration between 1 and 180 minutes.'; fxMsg.classList.remove('is-done'); }
+                    return;
+                }
+                if ((FX.state === 'focusing' || FX.state === 'paused') && mins * 60000 !== FX.durationMs) {
+                    fxShowConfirm(mins);
+                } else {
+                    fxApplyPreset(mins);
+                }
+            });
+        }
+
+        if (fxConfirm) {
+            document.getElementById('fx-confirm-yes').addEventListener('click', () => {
+                if (FX.pendingPreset) fxApplyPreset(FX.pendingPreset);
+                FX.pendingPreset = null;
+                fxConfirm.hidden = true;
+            });
+            document.getElementById('fx-confirm-no').addEventListener('click', () => {
+                FX.pendingPreset = null;
+                fxConfirm.hidden = true;
+            });
+        }
+
+        if (fxStart) {
+            fxStart.addEventListener('click', () => {
+                if (FX.state !== 'ready' && FX.state !== 'completed') return;
+                FX.endTs = Date.now() + FX.durationMs;
+                FX.remainMs = FX.durationMs;
+                FX.state = 'focusing';
+                FX.completedNotified = false;
+                if (fxMsg) { fxMsg.textContent = ''; fxMsg.classList.remove('is-done'); }
+                fxStartTicker();
+                fxPersist();
+                fxRender();
+            });
+        }
+
+        if (fxPause) {
+            fxPause.addEventListener('click', () => {
+                if (FX.state !== 'focusing') return;
+                FX.remainMs = Math.max(0, FX.endTs - Date.now());
+                FX.endTs = null;
+                FX.state = 'paused';
+                fxClearTicker();
+                fxPersist();
+                fxRender();
+            });
+        }
+
+        if (fxResume) {
+            fxResume.addEventListener('click', () => {
+                if (FX.state !== 'paused') return;
+                FX.endTs = Date.now() + FX.remainMs;
+                FX.state = 'focusing';
+                fxStartTicker();
+                fxPersist();
+                fxRender();
+            });
+        }
+
+        if (fxReset) {
+            fxReset.addEventListener('click', () => {
+                FX.state = 'ready';
+                FX.endTs = null;
+                FX.remainMs = FX.durationMs;
+                FX.completedNotified = false;
+                if (fxMsg) { fxMsg.textContent = ''; fxMsg.classList.remove('is-done'); }
+                fxClearTicker();
+                fxPersist();
+                fxRender();
+            });
+        }
+
+        fxRestore();
+        fxMarkSelectedPreset();
+        fxRender();
 
         /* DI-1: waveform driver body, invoked by the gated wfTimer
            (updateWaveformAnimation) instead of an unconditional interval.
