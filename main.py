@@ -241,6 +241,9 @@ def main() -> None:
     threading.Thread(target=wake_word_listener, kwargs={"speak_func": speak}, daemon=True).start()
     threading.Thread(target=run_global_hotkeys_listener, daemon=True).start()
 
+    # DI-6: single reminder scheduler daemon (recovers overdue on boot).
+    server_service.productivity_service.start_scheduler()
+
     # ========================================================================
     # STAGE 2A: TAURI SHELL MODE
     # ------------------------------------------------------------------------

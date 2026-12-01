@@ -1181,6 +1181,160 @@
         .fx-msg.is-done { color: rgba(134, 239, 172, 0.9); }
 
         /* ==============================
+           DI-6 PRODUCTIVITY & ACTIVITY
+           ============================== */
+        .pd-scroll {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            padding: 14px 20px 16px;
+            position: relative;
+        }
+
+        .pd-inner { display: flex; flex-direction: column; gap: 8px; }
+
+        .pd-section-label {
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: var(--text-3);
+            padding: 4px 2px 0;
+        }
+
+        .pd-task-form, .pd-rem-form {
+            display: flex;
+            gap: 6px;
+        }
+
+        .pd-task-form input, .pd-rem-form input {
+            flex: 1;
+            min-width: 0;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 9px;
+            padding: 7px 10px;
+            font-family: inherit;
+            font-size: 11.5px;
+            color: var(--text-1);
+            outline: none;
+        }
+
+        .pd-task-form input::placeholder, .pd-rem-form input::placeholder { color: var(--text-3); }
+        .pd-task-form input:focus, .pd-rem-form input:focus { border-color: var(--line-2); }
+
+        .pd-rem-form input[type="datetime-local"] { flex: none; width: 170px; color-scheme: dark; }
+
+        .pd-task-list, .pd-rem-list, .pd-done-list, .pd-act-list {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+
+        .pd-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.02);
+            border-radius: 10px;
+            padding: 8px 10px;
+            font-size: 11.5px;
+            color: var(--text-2);
+        }
+
+        .pd-item.is-completed { opacity: 0.55; }
+        .pd-item.is-overdue { border-color: rgba(248, 113, 113, 0.45); }
+
+        .pd-check {
+            appearance: none;
+            border: 1px solid var(--line-2);
+            background: transparent;
+            width: 16px;
+            height: 16px;
+            flex: none;
+            border-radius: 5px;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            color: transparent;
+            font-size: 11px;
+            line-height: 1;
+            padding: 0;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+
+        .pd-check.is-checked {
+            background: rgba(134, 239, 172, 0.2);
+            border-color: rgba(134, 239, 172, 0.5);
+            color: rgba(134, 239, 172, 0.95);
+        }
+
+        .pd-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .pd-item-title.is-done { text-decoration: line-through; }
+
+        .pd-item-meta { color: var(--text-3); font-size: 10px; flex: none; font-variant-numeric: tabular-nums; }
+
+        .pd-del {
+            appearance: none;
+            border: none;
+            background: transparent;
+            color: var(--text-3);
+            cursor: pointer;
+            font-size: 13px;
+            line-height: 1;
+            padding: 2px 4px;
+            border-radius: 5px;
+        }
+
+        .pd-del:hover { color: #fca5a5; background: rgba(248, 113, 113, 0.08); }
+
+        .pd-empty {
+            font-size: 11.5px;
+            color: var(--text-3);
+            font-style: italic;
+            padding: 2px;
+        }
+
+        .pd-done-toggle { display: flex; }
+
+        .pd-act-head { display: flex; align-items: center; justify-content: space-between; }
+
+        .pd-act-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+            padding: 6px 2px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+            font-size: 11.5px;
+            color: var(--text-2);
+        }
+
+        .pd-act-dot {
+            width: 6px;
+            height: 6px;
+            flex: none;
+            margin-top: 5px;
+            border-radius: 50%;
+            background: var(--state, var(--text-3));
+        }
+
+        .pd-act-body { flex: 1; min-width: 0; }
+        .pd-act-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .pd-act-time { color: var(--text-3); font-size: 10px; font-variant-numeric: tabular-nums; }
+
+        .pd-reminder-flash {
+            border: 1px solid rgba(251, 191, 36, 0.5);
+            background: rgba(251, 191, 36, 0.07);
+            border-radius: 10px;
+            padding: 8px 10px;
+            font-size: 11.5px;
+            color: #fcd34d;
+            margin-bottom: 6px;
+        }
+
+        /* ==============================
            LEFT RAIL — PRESENCE
            ============================== */
         .rail {
@@ -1936,17 +2090,30 @@
                     </div>
                 </section>
 
-                <!-- DI-2 view: PRODUCTIVITY (structural placeholder) -->
+                <!-- DI-6 view: PRODUCTIVITY (tasks + reminders) -->
                 <section class="dash-view" data-view="productivity" id="view-productivity" hidden>
-                    <div class="placeholder-view">
-                        <div class="placeholder-icon" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                <rect x="3.5" y="5" width="17" height="16" rx="3"/>
-                                <path d="M8 3v4M16 3v4M3.5 11h17M8.5 15.5l2 2 4-4.5"/>
-                            </svg>
+                    <div class="pd-scroll">
+                        <div class="pd-inner">
+                            <div class="pd-section-label">Reminders</div>
+                            <form class="pd-rem-form" id="pd-rem-form">
+                                <input type="text" id="pd-rem-title" placeholder="Reminder title" maxlength="200" autocomplete="off">
+                                <input type="datetime-local" id="pd-rem-due" aria-label="Reminder date and time">
+                                <button type="submit" class="fx-btn fx-btn-primary" id="pd-rem-add">Add</button>
+                            </div>
+                            <div class="pd-rem-list" id="pd-rem-list"></div>
+
+                            <div class="pd-section-label">Tasks</div>
+                            <form class="pd-task-form" id="pd-task-form">
+                                <input type="text" id="pd-task-input" placeholder="Add a task…" maxlength="200" autocomplete="off">
+                                <button type="submit" class="fx-btn fx-btn-primary" id="pd-task-add">Add</button>
+                            </form>
+                            <div class="pd-task-list" id="pd-task-list"></div>
+                            <div class="pd-done-toggle" id="pd-done-toggle" hidden>
+                                <button class="fx-btn fx-btn-ghost" id="pd-done-btn">Show completed</button>
+                            </div>
+                            <div class="pd-done-list" id="pd-done-list" hidden></div>
                         </div>
-                        <div class="placeholder-title">Productivity</div>
-                        <div class="placeholder-desc">Tasks, reminders and your calendar will be managed from this panel.</div>
+                        <div class="qa-toast" id="pd-toast" role="status" aria-live="polite" hidden></div>
                     </div>
                 </section>
 
@@ -2041,16 +2208,17 @@
                     </div>
                 </section>
 
-                <!-- DI-2 view: ACTIVITY (structural placeholder) -->
+                <!-- DI-6 view: ACTIVITY (chronological event feed) -->
                 <section class="dash-view" data-view="activity" id="view-activity" hidden>
-                    <div class="placeholder-view">
-                        <div class="placeholder-icon" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>
-                            </svg>
+                    <div class="pd-scroll">
+                        <div class="pd-inner">
+                            <div class="pd-act-head">
+                                <span class="pd-section-label">Recent Activity</span>
+                                <button class="fx-btn fx-btn-danger" id="pd-act-clear">Clear</button>
+                            </div>
+                            <div class="pd-act-list" id="pd-act-list"></div>
                         </div>
-                        <div class="placeholder-title">Activity</div>
-                        <div class="placeholder-desc">Live progress of L.E.O. operations — synthesis, vision, commands — will stream here.</div>
+                        <div class="qa-toast" id="act-toast" role="status" aria-live="polite" hidden></div>
                     </div>
                 </section>
 
@@ -2232,6 +2400,12 @@
                             /* Stage 2C: geometry intent from backend (Tauri host
                                applies native resize; here we just flip the UI). */
                             window.onBackendToggleExpand && window.onBackendToggleExpand(!!evt.data.expanded);
+                        } else if (evt.type === 'activity' && evt.data) {
+                            /* DI-6: live activity feed entry (any view). */
+                            if (typeof pdPrependActivity === 'function') pdPrependActivity(evt.data);
+                        } else if (evt.type === 'reminder_due' && evt.data) {
+                            /* DI-6: reminder fired — toast anywhere in the dashboard. */
+                            if (typeof pdShowReminderNotice === 'function') pdShowReminderNotice(evt.data);
                         }
                     } catch (err) { /* ignore malformed frames */ }
                 };
@@ -2797,6 +2971,14 @@
                     fxMsg.textContent = 'Focus session complete — nice work.';
                     fxMsg.classList.add('is-done');
                 }
+                // DI-6: log completion to the activity feed (once).
+                try {
+                    fetch('/activity/focus', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ event: 'completed' })
+                    }).catch(() => {});
+                } catch (e) { /* activity logging is best-effort */ }
             }
             fxPersist();
             fxRender();
@@ -2915,6 +3097,14 @@
                 fxStartTicker();
                 fxPersist();
                 fxRender();
+                // DI-6: log start to the activity feed (best-effort).
+                try {
+                    fetch('/activity/focus', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ event: 'started' })
+                    }).catch(() => {});
+                } catch (e) { /* best-effort */ }
             });
         }
 
@@ -2957,6 +3147,364 @@
         fxRestore();
         fxMarkSelectedPreset();
         fxRender();
+
+        /* ==============================
+           DI-6: PRODUCTIVITY & ACTIVITY
+           Backend-persisted (productivity.json) so reminders survive
+           collapse/restart. Activity updates arrive via the existing SSE
+           stream; lists lazy-load on first view open.
+           ============================== */
+        const pdTaskList = document.getElementById('pd-task-list');
+        const pdDoneList = document.getElementById('pd-done-list');
+        const pdDoneToggle = document.getElementById('pd-done-toggle');
+        const pdDoneBtn = document.getElementById('pd-done-btn');
+        const pdTaskForm = document.getElementById('pd-task-form');
+        const pdTaskInput = document.getElementById('pd-task-input');
+        const pdRemList = document.getElementById('pd-rem-list');
+        const pdRemForm = document.getElementById('pd-rem-form');
+        const pdRemTitle = document.getElementById('pd-rem-title');
+        const pdRemDue = document.getElementById('pd-rem-due');
+        const pdToast = document.getElementById('pd-toast');
+        const pdActList = document.getElementById('pd-act-list');
+        const pdActClear = document.getElementById('pd-act-clear');
+        const actToast = document.getElementById('act-toast');
+        const pdFlashHost = document.getElementById('pd-rem-list');
+
+        const PD = { showDone: false, submitting: false, submittingRem: false };
+        let pdToastTimer = null, actToastTimer = null;
+
+        function pdShowToast(host, msg, isError) {
+            if (!host) return;
+            host.hidden = false;
+            host.textContent = String(msg || '');
+            host.classList.toggle('is-error', !!isError);
+            if (host === pdToast) {
+                if (pdToastTimer) clearTimeout(pdToastTimer);
+                pdToastTimer = setTimeout(() => { host.hidden = true; }, 3200);
+            } else {
+                if (actToastTimer) clearTimeout(actToastTimer);
+                actToastTimer = setTimeout(() => { host.hidden = true; }, 3200);
+            }
+        }
+
+        function pdRelTime(ts) {
+            const diff = Date.now() / 1000 - ts;
+            if (diff < 60) return 'just now';
+            if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+            if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+            return Math.floor(diff / 86400) + 'd ago';
+        }
+
+        function pdAbsTime(ts) {
+            return new Date(ts * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+        }
+
+        function pdFmtDue(ts) {
+            return new Date(ts * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+        }
+
+        function pdEscape(text) {
+            const div = document.createElement('div');
+            div.textContent = String(text);
+            return div.innerHTML;
+        }
+
+        function pdRenderTask(task) {
+            const row = document.createElement('div');
+            row.className = 'pd-item' + (task.completed ? ' is-completed' : '');
+            row.dataset.taskId = task.id;
+
+            const check = document.createElement('button');
+            check.type = 'button';
+            check.className = 'pd-check' + (task.completed ? ' is-checked' : '');
+            check.textContent = task.completed ? '✓' : '';
+            check.title = task.completed ? 'Reopen task' : 'Mark completed';
+            check.setAttribute('aria-label', check.title);
+
+            const title = document.createElement('span');
+            title.className = 'pd-item-title' + (task.completed ? ' is-done' : '');
+            title.textContent = task.title;
+
+            const meta = document.createElement('span');
+            meta.className = 'pd-item-meta';
+            meta.textContent = new Date(task.created * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
+
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'pd-del';
+            del.textContent = '×';
+            del.title = 'Delete task';
+            del.setAttribute('aria-label', 'Delete task');
+
+            row.appendChild(check); row.appendChild(title); row.appendChild(meta); row.appendChild(del);
+            return row;
+        }
+
+        function pdRenderReminder(rem) {
+            const row = document.createElement('div');
+            row.className = 'pd-item' + (rem.fired ? ' is-completed' : '');
+            row.dataset.reminderId = rem.id;
+
+            const title = document.createElement('span');
+            title.className = 'pd-item-title';
+            title.textContent = rem.title;
+
+            const meta = document.createElement('span');
+            meta.className = 'pd-item-meta';
+            meta.textContent = pdFmtDue(rem.due) + (rem.fired ? ' · fired' : (rem.due < Date.now() / 1000 ? ' · overdue' : ''));
+
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'pd-del';
+            del.textContent = '×';
+            del.title = 'Delete reminder';
+            del.setAttribute('aria-label', 'Delete reminder');
+
+            row.appendChild(title); row.appendChild(meta); row.appendChild(del);
+            return row;
+        }
+
+        function pdRenderAct(entry) {
+            const row = document.createElement('div');
+            row.className = 'pd-act-item';
+            row.dataset.activityId = entry.id;
+
+            const dot = document.createElement('span');
+            dot.className = 'pd-act-dot';
+
+            const body = document.createElement('div');
+            body.className = 'pd-act-body';
+
+            const desc = document.createElement('div');
+            desc.className = 'pd-act-desc';
+            desc.textContent = entry.desc;
+            desc.title = pdAbsTime(entry.ts);
+
+            const time = document.createElement('div');
+            time.className = 'pd-act-time';
+            time.textContent = pdRelTime(entry.ts);
+
+            body.appendChild(desc); body.appendChild(time);
+            row.appendChild(dot); row.appendChild(body);
+            return row;
+        }
+
+        async function pdLoadTasks() {
+            try {
+                const res = await fetch('/tasks');
+                if (!res.ok) return;
+                const data = await res.json();
+                const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+                if (pdTaskList) {
+                    pdTaskList.innerHTML = '';
+                    const pending = tasks.filter(t => !t.completed);
+                    if (!pending.length) {
+                        const empty = document.createElement('div');
+                        empty.className = 'pd-empty';
+                        empty.textContent = 'No pending tasks.';
+                        pdTaskList.appendChild(empty);
+                    } else {
+                        pending.forEach(t => pdTaskList.appendChild(pdRenderTask(t)));
+                    }
+                }
+                const done = tasks.filter(t => t.completed);
+                if (pdDoneList) {
+                    pdDoneList.innerHTML = '';
+                    if (done.length) {
+                        if (pdDoneToggle) pdDoneToggle.hidden = false;
+                        done.forEach(t => pdDoneList.appendChild(pdRenderTask(t)));
+                        pdDoneList.hidden = !PD.showDone;
+                        if (pdDoneBtn) pdDoneBtn.textContent = PD.showDone ? 'Hide completed' : 'Show completed (' + done.length + ')';
+                    } else {
+                        if (pdDoneToggle) pdDoneToggle.hidden = true;
+                    }
+                }
+            } catch (e) { /* transient — retry on next open */ }
+        }
+
+        async function pdLoadReminders() {
+            if (!pdRemList) return;
+            try {
+                const res = await fetch('/reminders');
+                if (!res.ok) return;
+                const data = await res.json();
+                const rems = Array.isArray(data.reminders) ? data.reminders : [];
+                pdRemList.innerHTML = '';
+                if (!rems.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'pd-empty';
+                    empty.textContent = 'No reminders set.';
+                    pdRemList.appendChild(empty);
+                } else {
+                    rems.forEach(r => pdRemList.appendChild(pdRenderReminder(r)));
+                }
+            } catch (e) { /* transient */ }
+        }
+
+        async function pdLoadActivity() {
+            if (!pdActList) return;
+            try {
+                const res = await fetch('/activity');
+                if (!res.ok) return;
+                const data = await res.json();
+                const entries = Array.isArray(data.activity) ? data.activity : [];
+                pdActList.innerHTML = '';
+                if (!entries.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'pd-empty';
+                    empty.textContent = 'No activity yet.';
+                    pdActList.appendChild(empty);
+                } else {
+                    entries.forEach(a => pdActList.appendChild(pdRenderAct(a)));
+                }
+            } catch (e) { /* transient */ }
+        }
+
+        function pdPrependActivity(entry) {
+            if (!pdActList || !entry || !entry.id) return;
+            const empty = pdActList.querySelector('.pd-empty');
+            if (empty) empty.remove();
+            pdActList.insertBefore(pdRenderAct(entry), pdActList.firstChild);
+            while (pdActList.children.length > 100) pdActList.removeChild(pdActList.lastChild);
+        }
+
+        async function pdSubmitTask() {
+            const title = (pdTaskInput.value || '').trim();
+            if (!title || title.length > 200 || PD.submitting) return;
+            PD.submitting = true;
+            try {
+                const res = await fetch('/tasks', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ title })
+                });
+                const data = await res.json();
+                if (data.ok && data.task) {
+                    pdTaskInput.value = '';
+                    pdLoadTasks();
+                } else {
+                    pdShowToast(pdToast, data.message || 'Could not add task.', true);
+                }
+            } catch (e) {
+                pdShowToast(pdToast, 'Could not add task.', true);
+            } finally {
+                PD.submitting = false;
+            }
+        }
+
+        async function pdSubmitReminder() {
+            if (PD.submittingRem) return;
+            const title = (pdRemTitle.value || '').trim();
+            const dueVal = pdRemDue.value;
+            if (!title) { pdShowToast(pdToast, 'Enter a reminder title.', true); return; }
+            const dueMs = dueVal ? new Date(dueVal).getTime() : NaN;
+            if (!dueVal || !isFinite(dueMs) || dueMs <= Date.now()) {
+                pdShowToast(pdToast, 'Pick a future date and time.', true);
+                return;
+            }
+            PD.submittingRem = true;
+            try {
+                const res = await fetch('/reminders', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ title, due: dueMs / 1000 })
+                });
+                const data = await res.json();
+                if (data.ok) {
+                    pdRemTitle.value = '';
+                    pdRemDue.value = '';
+                    pdLoadReminders();
+                } else {
+                    pdShowToast(pdToast, data.message || 'Could not set reminder.', true);
+                }
+            } catch (e) {
+                pdShowToast(pdToast, 'Could not set reminder.', true);
+            } finally {
+                PD.submittingRem = false;
+            }
+        }
+
+        if (pdTaskForm) {
+            pdTaskForm.addEventListener('submit', (e) => { e.preventDefault(); pdSubmitTask(); });
+        }
+        if (pdRemForm) {
+            pdRemForm.addEventListener('submit', (e) => { e.preventDefault(); pdSubmitReminder(); });
+        }
+        if (pdDoneBtn) {
+            pdDoneBtn.addEventListener('click', () => {
+                PD.showDone = !PD.showDone;
+                pdLoadTasks();
+            });
+        }
+        if (pdTaskList) {
+            pdTaskList.addEventListener('click', async (e) => {
+                const check = e.target.closest('.pd-check');
+                const del = e.target.closest('.pd-del');
+                if (check) {
+                    const row = check.closest('.pd-item');
+                    const id = row && row.dataset.taskId;
+                    if (!id) return;
+                    const endpoint = check.classList.contains('is-checked') ? '/tasks/' + id + '/reopen' : '/tasks/' + id + '/complete';
+                    try { await fetch(endpoint, { method: 'POST' }); pdLoadTasks(); } catch (err) {}
+                } else if (del) {
+                    const row = del.closest('.pd-item');
+                    const id = row && row.dataset.taskId;
+                    if (!id) return;
+                    try { await fetch('/tasks/' + id, { method: 'DELETE' }); pdLoadTasks(); } catch (err) {}
+                }
+            });
+        }
+        if (pdRemList) {
+            pdRemList.addEventListener('click', async (e) => {
+                const del = e.target.closest('.pd-del');
+                if (!del) return;
+                const row = del.closest('.pd-item');
+                const id = row && row.dataset.reminderId;
+                if (!id) return;
+                try { await fetch('/reminders/' + id, { method: 'DELETE' }); pdLoadReminders(); } catch (err) {}
+            });
+        }
+        if (pdActClear) {
+            pdActClear.addEventListener('click', () => {
+                if (pdActClear.dataset.confirming === '1') {
+                    pdActClear.dataset.confirming = '';
+                    pdActClear.textContent = 'Clear';
+                    fetch('/activity/clear', { method: 'POST' }).then(() => pdLoadActivity()).catch(() => {});
+                } else {
+                    pdActClear.dataset.confirming = '1';
+                    pdActClear.textContent = 'Confirm clear?';
+                    setTimeout(() => {
+                        if (pdActClear.dataset.confirming === '1') {
+                            pdActClear.dataset.confirming = '';
+                            pdActClear.textContent = 'Clear';
+                        }
+                    }, 4000);
+                }
+            });
+        }
+
+        // Live reminder notification via existing SSE bridge (works in any view).
+        function pdShowReminderNotice(data) {
+            const msg = 'Reminder: ' + (data.title || '') + (data.overdue ? ' (overdue)' : '');
+            if (currentView === 'productivity') {
+                const flash = document.createElement('div');
+                flash.className = 'pd-reminder-flash';
+                flash.textContent = msg;
+                if (pdFlashHost) pdFlashHost.insertBefore(flash, pdFlashHost.firstChild);
+                setTimeout(() => flash.remove(), 15000);
+            } else {
+                pdShowToast(actToast, msg, false);
+            }
+            pdLoadReminders();
+        }
+
+        // Lazy-load on first open + refresh on revisit.
+        const _pdOrigSwitchView = switchView;
+        switchView = function (name) {
+            _pdOrigSwitchView(name);
+            if (name === 'productivity') { pdLoadTasks(); pdLoadReminders(); }
+            if (name === 'activity') pdLoadActivity();
+        };
 
         /* DI-1: waveform driver body, invoked by the gated wfTimer
            (updateWaveformAnimation) instead of an unconditional interval.

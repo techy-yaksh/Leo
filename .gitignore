@@ -38,6 +38,9 @@ venv.bak/
 *.mp3
 *.log
 
+# Runtime state stores
+productivity.json
+
 # Operating system files
 Thumbs.db
 ehthumbs.db

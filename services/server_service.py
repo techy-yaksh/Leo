@@ -32,6 +32,7 @@ from services.agent_service import process_agent_command, process_agent_command_
 from services.audio_service import speak, SpeechSession, extract_complete_sentences
 from services.vision_service import capture_screen_b64, analyze_screen_with_gemini
 from services import quick_action_service
+from services import productivity_service
 
 # Suppress Werkzeug HTTP request logging
 logging.getLogger('werkzeug').setLevel(logging.ERROR)
@@ -235,6 +236,7 @@ def execute_intent(user_text: str) -> str:
 
     clean_text = user_text.translate(str.maketrans('', '', string.punctuation)).lower().strip()
     print(f"\n[Command Received]: {clean_text}")
+    productivity_service.log_activity("command", "Command received")
 
     state_machine.update_dialogue(user_text=user_text, leo_text="Analyzing...")
     state_machine.transition_to(AssistantState.PROCESSING, "intent_dispatched")
@@ -470,7 +472,101 @@ def quick_actions_execute():
     """Execute a single allowlisted action id. Unknown ids are rejected."""
     data = request.json or {}
     result = quick_action_service.execute_action(data.get('action_id', ''))
+    if result.get("ok"):
+        productivity_service.log_activity("action", result.get("message", "Action executed"))
     return jsonify(result)
+
+
+# ==============================================================================
+# DI-6: PRODUCTIVITY & ACTIVITY — tasks, reminders, activity feed
+# ==============================================================================
+
+@app.route('/tasks', methods=['GET'])
+def tasks_list():
+    return jsonify({"tasks": productivity_service.list_tasks()})
+
+
+@app.route('/tasks', methods=['POST'])
+def tasks_add():
+    data = request.json or {}
+    try:
+        task = productivity_service.add_task(data.get('title', ''), data.get('due'))
+        productivity_service.log_activity("task", f"Task created: {task['title']}")
+        return jsonify({"ok": True, "task": task})
+    except ValueError as e:
+        return jsonify({"ok": False, "message": str(e)}), 400
+
+
+@app.route('/tasks/<task_id>/complete', methods=['POST'])
+def task_complete(task_id):
+    task = productivity_service.complete_task(task_id)
+    if task is None:
+        return jsonify({"ok": False, "message": "Task not found."}), 404
+    productivity_service.log_activity("task", f"Task completed: {task['title']}")
+    return jsonify({"ok": True, "task": task})
+
+
+@app.route('/tasks/<task_id>/reopen', methods=['POST'])
+def task_reopen(task_id):
+    task = productivity_service.reopen_task(task_id)
+    if task is None:
+        return jsonify({"ok": False, "message": "Task not found."}), 404
+    return jsonify({"ok": True, "task": task})
+
+
+@app.route('/tasks/<task_id>', methods=['DELETE'])
+def task_delete(task_id):
+    if not productivity_service.delete_task(task_id):
+        return jsonify({"ok": False, "message": "Task not found."}), 404
+    return jsonify({"ok": True})
+
+
+@app.route('/reminders', methods=['GET'])
+def reminders_list():
+    return jsonify({"reminders": productivity_service.list_reminders()})
+
+
+@app.route('/reminders', methods=['POST'])
+def reminders_add():
+    data = request.json or {}
+    try:
+        reminder = productivity_service.add_reminder(data.get('title', ''), data.get('due'))
+        productivity_service.log_activity("reminder", f"Reminder set: {reminder['title']}")
+        return jsonify({"ok": True, "reminder": reminder})
+    except ValueError as e:
+        return jsonify({"ok": False, "message": str(e)}), 400
+
+
+@app.route('/reminders/<reminder_id>', methods=['DELETE'])
+def reminder_delete(reminder_id):
+    if not productivity_service.delete_reminder(reminder_id):
+        return jsonify({"ok": False, "message": "Reminder not found."}), 404
+    return jsonify({"ok": True})
+
+
+@app.route('/activity', methods=['GET'])
+def activity_list():
+    return jsonify({"activity": productivity_service.list_activity()})
+
+
+@app.route('/activity/clear', methods=['POST'])
+def activity_clear():
+    productivity_service.clear_activity()
+    return jsonify({"ok": True})
+
+
+@app.route('/activity/focus', methods=['POST'])
+def activity_focus():
+    """Log focus session lifecycle events from the DI-5 timer (fixed types only)."""
+    data = request.json or {}
+    event = str(data.get('event', ''))
+    if event == 'started':
+        productivity_service.log_activity("focus", "Focus session started")
+    elif event == 'completed':
+        productivity_service.log_activity("focus", "Focus session completed")
+    else:
+        return jsonify({"ok": False, "message": "Unknown focus event."}), 400
+    return jsonify({"ok": True})
 
 
 @app.route('/get_telemetry', methods=['GET'])
