@@ -17,6 +17,7 @@ Restores the default launch state:
 import sys
 import os
 import time
+import atexit
 import ctypes
 import threading
 import pygame
@@ -31,7 +32,8 @@ from services.audio_service import speak, set_audio_hud_hooks
 from services.speech_service import (
     wake_word_listener,
     run_global_hotkeys_listener,
-    set_speech_callbacks
+    set_speech_callbacks,
+    shutdown_voice
 )
 from services.server_service import (
     run_flask,
@@ -236,10 +238,23 @@ def main() -> None:
     # 1. Initialize Pygame Audio Mixer
     pygame.mixer.init()
 
-    # 2. Launch background service daemons (Flask server, wake-word, global hotkeys)
+    # 2. Launch background service daemons (Flask server, voice input, hotkeys)
     threading.Thread(target=run_flask, daemon=True).start()
-    threading.Thread(target=wake_word_listener, kwargs={"speak_func": speak}, daemon=True).start()
+
+    # Stage V1: voice input is Push-to-Talk only by default (hold Right Alt).
+    # The always-on wake-word listener is preserved but started ONLY when
+    # WAKE_WORD_ENABLED is set, so it never captures the microphone otherwise.
+    if config.WAKE_WORD_ENABLED:
+        threading.Thread(target=wake_word_listener, kwargs={"speak_func": speak}, daemon=True).start()
+        print("[Voice] Wake-word listener ENABLED (always-on detection).")
+    else:
+        print("[Voice] Wake-word listener DISABLED (Push-to-Talk only: hold Right Alt).")
+
     threading.Thread(target=run_global_hotkeys_listener, daemon=True).start()
+
+    # Ensure the PTT microphone stream is released on every exit path
+    # (including the Tauri-shell early return below).
+    atexit.register(shutdown_voice)
 
     # DI-6: single reminder scheduler daemon (recovers overdue on boot).
     server_service.productivity_service.start_scheduler()
@@ -342,6 +357,9 @@ def main() -> None:
         webview.start(gui='edgechromium')
     except Exception:
         webview.start()
+    finally:
+        # Stage V1: release the microphone / PTT resources on shutdown.
+        shutdown_voice()
 
 
 if __name__ == '__main__':

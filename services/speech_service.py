@@ -43,6 +43,28 @@ ptt_audio_frames: list[bytes] = []
 ptt_stream = None
 ptt_pyaudio = pyaudio.PyAudio()
 
+# ============================================================================
+# STAGE V1: PUSH-TO-TALK SESSION GUARDS
+# ============================================================================
+# A single lock serialises start/stop so concurrent key events (or the
+# watchdog) can never open two microphone sessions.
+_ptt_lock = threading.Lock()
+_ptt_started_at: Optional[float] = None
+_ptt_watchdog: Optional[threading.Timer] = None
+_voice_shutdown: bool = False
+
+PTT_SAMPLE_RATE = 16000
+PTT_CHUNK_FRAMES = 1024
+# Recordings shorter than this are treated as accidental taps / AltGr combos
+# and discarded without invoking speech recognition.
+PTT_MIN_RECORD_SECONDS = 0.35
+# Safety cap: if a key-up is ever lost (focus loss, hook failure), the watchdog
+# force-stops the microphone so it can never remain stuck open.
+PTT_MAX_RECORD_SECONDS = 60.0
+
+# Minimum number of 1024-frame chunks that represent a usable recording.
+_PTT_MIN_CHUNKS = max(1, int(PTT_MIN_RECORD_SECONDS * PTT_SAMPLE_RATE / PTT_CHUNK_FRAMES))
+
 # Intent dispatch callback, UI toggle callback, and window reference
 _command_callback: Optional[Callable[[str], str]] = None
 _toggle_ui_callback: Optional[Callable[[], bool]] = None
@@ -64,14 +86,25 @@ def set_speech_callbacks(
 # ============================================================================
 # PHASE 3: INTERRUPTIBLE PUSH-TO-TALK & SPEECH ENGINE
 # ============================================================================
-def start_ptt() -> None:
-    """Open microphone stream and begin recording audio frames for push-to-talk."""
-    global is_ptt_recording, ptt_audio_frames, ptt_stream
-    if is_ptt_recording:
-        return
+def start_ptt() -> bool:
+    """
+    Open microphone stream and begin recording audio frames for push-to-talk.
 
-    is_ptt_recording = True
-    ptt_audio_frames = []
+    Idempotent: a second key-down (OS auto-repeat, duplicate hook event) while
+    a session is already active is ignored and returns False. Returns True only
+    when a NEW recording session was started.
+    """
+    global is_ptt_recording, ptt_audio_frames, ptt_stream, _ptt_started_at, _ptt_watchdog
+
+    if _voice_shutdown:
+        return False
+
+    with _ptt_lock:
+        if is_ptt_recording:
+            return False
+        is_ptt_recording = True
+        ptt_audio_frames = []
+        _ptt_started_at = time.time()
 
     state_machine.transition_to(AssistantState.LISTENING, "push_to_talk_active")
     from services.hud_events import publish_hud_event
@@ -83,51 +116,110 @@ def start_ptt() -> None:
             pass
 
     try:
-        ptt_stream = ptt_pyaudio.open(
+        stream = ptt_pyaudio.open(
             format=pyaudio.paInt16,
             channels=1,
-            rate=16000,
+            rate=PTT_SAMPLE_RATE,
             input=True,
-            frames_per_buffer=1024
+            frames_per_buffer=PTT_CHUNK_FRAMES
         )
-        print("\n🎙️ MIC OPEN - Listening (Push-to-Talk)...")
-
-        def record_loop() -> None:
-            while is_ptt_recording and ptt_stream:
-                try:
-                    data = ptt_stream.read(1024, exception_on_overflow=False)
-                    ptt_audio_frames.append(data)
-                except Exception:
-                    pass
-
-        threading.Thread(target=record_loop, daemon=True).start()
     except Exception as e:
         print(f"[PTT Error]: Could not open mic: {e}")
-        is_ptt_recording = False
+        with _ptt_lock:
+            is_ptt_recording = False
+            _ptt_started_at = None
         state_machine.transition_to(AssistantState.IDLE, "ptt_mic_open_error")
+        return False
+
+    with _ptt_lock:
+        # The release handler may have run while the stream was opening; honour
+        # it by closing immediately instead of leaving a stale session open.
+        if not is_ptt_recording:
+            try:
+                stream.stop_stream()
+                stream.close()
+            except Exception:
+                pass
+            return False
+        ptt_stream = stream
+
+    print("\n🎙️ MIC OPEN - Listening (Push-to-Talk)...")
+
+    def record_loop() -> None:
+        while is_ptt_recording and ptt_stream:
+            try:
+                data = ptt_stream.read(PTT_CHUNK_FRAMES, exception_on_overflow=False)
+            except Exception:
+                break
+            if not is_ptt_recording:
+                break
+            ptt_audio_frames.append(data)
+
+    threading.Thread(target=record_loop, name="leo-ptt-record", daemon=True).start()
+
+    # Watchdog: if the key-up event is ever lost, force-stop the mic.
+    watchdog = threading.Timer(PTT_MAX_RECORD_SECONDS, _ptt_watchdog_fire)
+    watchdog.daemon = True
+    with _ptt_lock:
+        _ptt_watchdog = watchdog
+    watchdog.start()
+    return True
 
 
-def stop_ptt() -> None:
-    """Close microphone stream, save recorded audio to temp WAV, and transcribe."""
-    global is_ptt_recording, ptt_stream, ptt_audio_frames
-    if not is_ptt_recording:
-        return
+def _ptt_watchdog_fire() -> None:
+    """Force-stop a recording that outlived the safety cap (lost key-up)."""
+    print(f"[PTT Watchdog] Recording exceeded {PTT_MAX_RECORD_SECONDS:.0f}s; force-stopping mic.")
+    stop_ptt(transcribe=False, reason="ptt_watchdog_timeout")
 
-    is_ptt_recording = False
-    print("🔴 MIC CLOSED - Processing speech...")
-    state_machine.transition_to(AssistantState.PROCESSING, "ptt_transcribing")
 
-    if ptt_stream:
-        try:
-            ptt_stream.stop_stream()
-            ptt_stream.close()
-        except Exception:
-            pass
+def stop_ptt(transcribe: bool = True, reason: str = "ptt_transcribing") -> None:
+    """
+    Close microphone stream, save recorded audio to temp WAV, and transcribe.
+
+    Idempotent: a duplicate key-up (or a stop after the watchdog already ran)
+    is a harmless no-op. Set transcribe=False to abort capture without running
+    speech recognition (watchdog / application shutdown).
+    """
+    global is_ptt_recording, ptt_stream, ptt_audio_frames, _ptt_started_at, _ptt_watchdog
+
+    with _ptt_lock:
+        if not is_ptt_recording:
+            return
+        is_ptt_recording = False
+        started_at = _ptt_started_at
+        _ptt_started_at = None
+        watchdog = _ptt_watchdog
+        _ptt_watchdog = None
+        stream = ptt_stream
         ptt_stream = None
 
-    if not ptt_audio_frames:
-        state_machine.transition_to(AssistantState.IDLE, "ptt_no_audio_frames")
+    if watchdog is not None:
+        watchdog.cancel()
+
+    duration = (time.time() - started_at) if started_at else 0.0
+    print("🔴 MIC CLOSED - Processing speech...")
+
+    if stream is not None:
+        try:
+            stream.stop_stream()
+            stream.close()
+        except Exception:
+            pass
+
+    frames = list(ptt_audio_frames)
+    ptt_audio_frames = []
+
+    if not transcribe:
+        state_machine.transition_to(AssistantState.IDLE, reason)
         return
+
+    # Empty or very short capture: discard quietly, never hit the recognizer.
+    if not frames or duration < PTT_MIN_RECORD_SECONDS or len(frames) < _PTT_MIN_CHUNKS:
+        print("[PTT] Recording too short; discarding (no recognition).")
+        state_machine.transition_to(AssistantState.IDLE, "ptt_too_short")
+        return
+
+    state_machine.transition_to(AssistantState.PROCESSING, reason)
 
     # 1. Save raw audio to temporary WAV file
     temp_wav = os.path.join(tempfile.gettempdir(), f"leo_ptt_{uuid.uuid4().hex[:6]}.wav")
@@ -135,8 +227,8 @@ def stop_ptt() -> None:
         wf = wave.open(temp_wav, 'wb')
         wf.setnchannels(1)
         wf.setsampwidth(ptt_pyaudio.get_sample_size(pyaudio.paInt16))
-        wf.setframerate(16000)
-        wf.writeframes(b''.join(ptt_audio_frames))
+        wf.setframerate(PTT_SAMPLE_RATE)
+        wf.writeframes(b''.join(frames))
         wf.close()
 
         # 2. Transcribe asynchronously in background thread to prevent UI lockup
@@ -163,10 +255,26 @@ def stop_ptt() -> None:
                 except Exception:
                     pass
 
-        threading.Thread(target=process_audio, daemon=True).start()
+        threading.Thread(target=process_audio, name="leo-ptt-transcribe", daemon=True).start()
     except Exception as e:
         print(f"[PTT Save Error]: {e}")
         state_machine.transition_to(AssistantState.IDLE, "ptt_wav_save_error")
+
+
+def shutdown_voice() -> None:
+    """
+    Release voice-input resources on application shutdown.
+
+    Stops any in-progress PTT capture (without transcribing), cancels the
+    watchdog, and latches a shutdown flag so late key events cannot reopen the
+    microphone. Safe to call multiple times.
+    """
+    global _voice_shutdown
+    _voice_shutdown = True
+    try:
+        stop_ptt(transcribe=False, reason="ptt_shutdown")
+    except Exception:
+        pass
 
 
 # ============================================================================
@@ -177,7 +285,11 @@ def handle_right_alt_press() -> None:
     PHASE 3.3: Right Alt keypress handler.
     - If State == Speaking: sets stop_audio = True, halts audio, instantly switches to Listening.
     - If State == Idle: initiates standard Push-to-Talk.
+    Duplicate key-downs are absorbed by start_ptt()'s session guard.
     """
+    if _voice_shutdown:
+        return
+
     current_state = state_machine.current_state
 
     if current_state == AssistantState.SPEAKING:
@@ -190,8 +302,9 @@ def handle_right_alt_press() -> None:
 
 
 def handle_right_alt_release() -> None:
-    """Right Alt release handler: concludes audio recording."""
-    global is_ptt_recording
+    """Right Alt release handler: concludes audio recording (idempotent)."""
+    if _voice_shutdown:
+        return
     if is_ptt_recording:
         stop_ptt()
 
@@ -219,23 +332,37 @@ def run_global_hotkeys_listener() -> None:
         # Register F8 for UI toggle
         keyboard.add_hotkey('f8', handle_f8_press)
 
-        # Register Right Alt press and release
+        # Register Right Alt press and release. On many Windows layouts the
+        # physical Right Alt is reported as 'alt gr', so bind both names; the
+        # PTT session guard de-duplicates if both fire for one physical press.
         keyboard.on_press_key('right alt', lambda _: handle_right_alt_press())
         keyboard.on_release_key('right alt', lambda _: handle_right_alt_release())
+        try:
+            keyboard.on_press_key('alt gr', lambda _: handle_right_alt_press())
+            keyboard.on_release_key('alt gr', lambda _: handle_right_alt_release())
+        except Exception:
+            pass  # 'alt gr' is not a valid key name on this layout
 
         print("[Global Hotkeys] 'keyboard' listeners active: [F8 -> Toggle HUD] | [Right Alt -> PTT/Interrupt].")
     except Exception as e:
         print(f"[Keyboard Module Hook Error]: {e}. Activating pynput hook fallback...")
 
-        # Resilient fallback with pynput
+        # Resilient fallback with pynput. Match the RIGHT Alt only; Left Alt
+        # (Key.alt_l) must never activate PTT. Key.alt_gr is an alias of alt_r
+        # on layouts that expose AltGr.
+        _alt_keys = {pynput_keyboard.Key.alt_r}
+        _alt_gr = getattr(pynput_keyboard.Key, 'alt_gr', None)
+        if _alt_gr is not None:
+            _alt_keys.add(_alt_gr)
+
         def pynput_on_press(key):
             if key == pynput_keyboard.Key.f8:
                 handle_f8_press()
-            elif key == pynput_keyboard.Key.alt_r:
+            elif key in _alt_keys:
                 handle_right_alt_press()
 
         def pynput_on_release(key):
-            if key == pynput_keyboard.Key.alt_r:
+            if key in _alt_keys:
                 handle_right_alt_release()
 
         listener = pynput_keyboard.Listener(on_press=pynput_on_press, on_release=pynput_on_release)
