@@ -126,11 +126,22 @@ def _make_speech_recognition():
     return m
 
 
+class _FakeKbEvent:
+    def __init__(self, event_type, name="", scan_code=0, is_keypad=False):
+        self.event_type = event_type
+        self.name = name
+        self.scan_code = scan_code
+        self.is_keypad = is_keypad
+
+
 class _KeyboardStub(types.ModuleType):
     def __init__(self):
         super().__init__("keyboard")
         self.handlers = {}
+        self.key_hooks = {}
         self.fail = False
+        self.KEY_DOWN = "down"
+        self.KEY_UP = "up"
 
     def add_hotkey(self, name, fn):
         if self.fail:
@@ -146,6 +157,19 @@ class _KeyboardStub(types.ModuleType):
         if self.fail:
             raise RuntimeError("hook backend unavailable")
         self.handlers["release:" + name] = fn
+
+    def hook_key(self, key, fn):
+        if self.fail:
+            raise RuntimeError("hook backend unavailable")
+        # Mirror the real library: int -> exact scan code; name -> quirked map
+        # ('right alt' resolves to BOTH left alt (56) and right alt (57400)).
+        codes = (key,) if isinstance(key, int) else (56, 57400)
+        for code in codes:
+            self.key_hooks.setdefault(code, []).append(fn)
+
+    def fire(self, scan_code, event_type, name="", is_keypad=False):
+        for fn in self.key_hooks.get(scan_code, []):
+            fn(_FakeKbEvent(event_type, name, scan_code, is_keypad))
 
     def is_pressed(self, name):
         return False
@@ -357,6 +381,26 @@ class VoiceV1Tests(unittest.TestCase):
         self.assertEqual(opened_inputs, 0)
         self.assertFalse(ss.is_ptt_recording)
 
+    def test_04b_startup_standby_mic_closed_no_ptt(self):
+        """V1.1: full startup with wake word disabled must leave the state
+        machine in Standby, with no PTT session and no open mic stream."""
+        self._run_main(wake_enabled=False)
+        self.assertEqual(state_machine.current_state, AssistantState.IDLE)
+        self.assertFalse(ss.is_ptt_recording)
+        self.assertIsNone(ss.ptt_stream)
+        self.assertIsNone(ss._ptt_started_at)
+        self.assertIsNone(ss._ptt_watchdog)
+        self.assertEqual(sum(len(i.opened) for i in _FakePyAudio.instances), 0)
+        self.assertFalse(config.WAKE_WORD_ENABLED)
+
+    def test_04c_hud_receives_standby_initial_state(self):
+        """V1.1: the state endpoint the HUD polls must report standby before
+        any voice activity, so the pill never initializes as Listening."""
+        from services import server_service
+        client = server_service.app.test_client()
+        data = client.get("/get_telemetry").get_json()
+        self.assertEqual(data.get("state"), "standby")
+
     # ==========================================================================
     # Right Alt PTT lifecycle
     # ==========================================================================
@@ -406,6 +450,25 @@ class VoiceV1Tests(unittest.TestCase):
         listener.on_press(pynput_kb.Key.alt_r)
         self.assertTrue(ss.is_ptt_recording)
         listener.on_release(pynput_kb.Key.alt_r)
+        self.assertFalse(ss.is_ptt_recording)
+
+    def test_07b_keyboard_module_binds_extended_right_alt_only(self):
+        """V1.1 regression: the keyboard-module hook must fire ONLY on the
+        extended Right Alt scan code (57400). Left Alt (56) and the synthetic
+        Ctrl+Alt 'alt gr' code (541) must never start PTT."""
+        with mock.patch.object(ss.time, "sleep", lambda *a, **k: None):
+            ss.run_global_hotkeys_listener()
+
+        keyboard_stub.fire(56, keyboard_stub.KEY_DOWN, name="left alt")
+        self.assertFalse(ss.is_ptt_recording)
+
+        keyboard_stub.fire(541, keyboard_stub.KEY_DOWN, name="alt gr")
+        self.assertFalse(ss.is_ptt_recording)
+
+        keyboard_stub.fire(57400, keyboard_stub.KEY_DOWN, name="right alt")
+        self.assertTrue(ss.is_ptt_recording)
+
+        keyboard_stub.fire(57400, keyboard_stub.KEY_UP, name="right alt")
         self.assertFalse(ss.is_ptt_recording)
 
     def test_08_duplicate_keydown_single_session(self):

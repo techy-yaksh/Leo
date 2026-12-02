@@ -320,6 +320,29 @@ def handle_f8_press() -> None:
         _toggle_ui_callback()
 
 
+# ============================================================================
+# STAGE V1.1: PRECISE RIGHT ALT BINDING
+# ============================================================================
+# The `keyboard` library maps the NAME 'right alt' to scan codes (56, 57400),
+# where 56 is LEFT ALT — so on_press_key('right alt', ...) historically fired
+# on Left Alt as well (Alt+Tab, menus, ...) and silently started PTT. The
+# synthetic 'alt gr' code (541) is emitted by the library for ANY Left
+# Ctrl+Alt combo, so binding it fired PTT on Ctrl+Alt shortcuts.
+#
+# Fix: bind strictly to 57400, the extended Windows scan code for VK_RMENU.
+# A physical AltGr press still delivers VK_RMENU, so European AltGr users are
+# covered; Left Alt (56) and the synthetic Ctrl+Alt code (541) never match.
+_RIGHT_ALT_SCAN_CODE = 57400
+
+
+def _keyboard_module_key_event(event) -> None:
+    """Dispatch one hooked Right Alt key event (down -> press, up -> release)."""
+    if event.event_type == keyboard.KEY_DOWN:
+        handle_right_alt_press()
+    elif event.event_type == keyboard.KEY_UP:
+        handle_right_alt_release()
+
+
 def run_global_hotkeys_listener() -> None:
     """
     Register and run global low-level hooks for F8 and Right Alt using the `keyboard` module,
@@ -332,37 +355,24 @@ def run_global_hotkeys_listener() -> None:
         # Register F8 for UI toggle
         keyboard.add_hotkey('f8', handle_f8_press)
 
-        # Register Right Alt press and release. On many Windows layouts the
-        # physical Right Alt is reported as 'alt gr', so bind both names; the
-        # PTT session guard de-duplicates if both fire for one physical press.
-        keyboard.on_press_key('right alt', lambda _: handle_right_alt_press())
-        keyboard.on_release_key('right alt', lambda _: handle_right_alt_release())
-        try:
-            keyboard.on_press_key('alt gr', lambda _: handle_right_alt_press())
-            keyboard.on_release_key('alt gr', lambda _: handle_right_alt_release())
-        except Exception:
-            pass  # 'alt gr' is not a valid key name on this layout
+        # Hook ONLY the extended Right Alt scan code (VK_RMENU). Binding by
+        # the NAME 'right alt' would also hook scan code 56 (Left Alt).
+        keyboard.hook_key(_RIGHT_ALT_SCAN_CODE, _keyboard_module_key_event)
 
         print("[Global Hotkeys] 'keyboard' listeners active: [F8 -> Toggle HUD] | [Right Alt -> PTT/Interrupt].")
     except Exception as e:
         print(f"[Keyboard Module Hook Error]: {e}. Activating pynput hook fallback...")
 
-        # Resilient fallback with pynput. Match the RIGHT Alt only; Left Alt
-        # (Key.alt_l) must never activate PTT. Key.alt_gr is an alias of alt_r
-        # on layouts that expose AltGr.
-        _alt_keys = {pynput_keyboard.Key.alt_r}
-        _alt_gr = getattr(pynput_keyboard.Key, 'alt_gr', None)
-        if _alt_gr is not None:
-            _alt_keys.add(_alt_gr)
-
+        # Resilient fallback with pynput. Key.alt_r maps to VK_RMENU exactly,
+        # so Left Alt (Key.alt_l) can never activate PTT.
         def pynput_on_press(key):
             if key == pynput_keyboard.Key.f8:
                 handle_f8_press()
-            elif key in _alt_keys:
+            elif key == pynput_keyboard.Key.alt_r:
                 handle_right_alt_press()
 
         def pynput_on_release(key):
-            if key in _alt_keys:
+            if key == pynput_keyboard.Key.alt_r:
                 handle_right_alt_release()
 
         listener = pynput_keyboard.Listener(on_press=pynput_on_press, on_release=pynput_on_release)
