@@ -885,6 +885,7 @@
             flex: 1;
             min-height: 0;
             overflow-y: auto;
+            overflow-x: hidden;
             padding: 14px 20px 16px;
         }
 
@@ -1179,6 +1180,46 @@
         }
 
         .fx-msg.is-done { color: rgba(134, 239, 172, 0.9); }
+
+        /* Independent elapsed-time stopwatch (lives in the Focus view). */
+        .sw-card {
+            width: 100%;
+            box-sizing: border-box;
+            margin-top: 2px;
+            padding: 12px 14px;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: rgba(255, 255, 255, 0.02);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .sw-head {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .sw-label {
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: var(--text-3);
+        }
+
+        .sw-time {
+            font-family: var(--font-display);
+            font-size: 21px;
+            font-weight: 600;
+            color: var(--text-1);
+            font-variant-numeric: tabular-nums;
+            letter-spacing: 0.02em;
+        }
+
+        .sw-controls { display: flex; gap: 8px; flex-wrap: wrap; }
 
         /* ==============================
            DI-6 PRODUCTIVITY & ACTIVITY
@@ -1788,9 +1829,11 @@
            SCROLLBARS
            ============================== */
         .conv-scroll::-webkit-scrollbar,
+        .sys-scroll::-webkit-scrollbar,
         .rail::-webkit-scrollbar { width: 8px; }
 
         .conv-scroll::-webkit-scrollbar-thumb,
+        .sys-scroll::-webkit-scrollbar-thumb,
         .rail::-webkit-scrollbar-thumb {
             background: rgba(255, 255, 255, 0.10);
             border-radius: 8px;
@@ -1799,11 +1842,13 @@
         }
 
         .conv-scroll::-webkit-scrollbar-thumb:hover,
+        .sys-scroll::-webkit-scrollbar-thumb:hover,
         .rail::-webkit-scrollbar-thumb:hover {
             background-color: rgba(255, 255, 255, 0.18);
         }
 
         .conv-scroll::-webkit-scrollbar-track,
+        .sys-scroll::-webkit-scrollbar-track,
         .rail::-webkit-scrollbar-track { background: transparent; }
 
         /* ==============================
@@ -2099,7 +2144,7 @@
                                 <input type="text" id="pd-rem-title" placeholder="Reminder title" maxlength="200" autocomplete="off">
                                 <input type="datetime-local" id="pd-rem-due" aria-label="Reminder date and time">
                                 <button type="submit" class="fx-btn fx-btn-primary" id="pd-rem-add">Add</button>
-                            </div>
+                            </form>
                             <div class="pd-rem-list" id="pd-rem-list"></div>
 
                             <div class="pd-section-label">Tasks</div>
@@ -2153,6 +2198,18 @@
                                 <button class="fx-btn" id="fx-reset" disabled>Reset</button>
                             </div>
                             <div class="fx-msg" id="fx-msg" role="status" aria-live="polite"></div>
+                            <div class="sw-card" id="sw-card">
+                                <div class="sw-head">
+                                    <span class="sw-label">Stopwatch</span>
+                                    <span class="sw-time" id="sw-time">00:00.0</span>
+                                </div>
+                                <div class="sw-controls" id="sw-controls">
+                                    <button class="fx-btn fx-btn-primary" id="sw-start">Start</button>
+                                    <button class="fx-btn" id="sw-pause" disabled>Pause</button>
+                                    <button class="fx-btn" id="sw-resume" disabled>Resume</button>
+                                    <button class="fx-btn" id="sw-reset" disabled>Reset</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </section>
@@ -3147,6 +3204,144 @@
         fxRestore();
         fxMarkSelectedPreset();
         fxRender();
+
+        /* ==============================
+           STOPWATCH (independent of the Focus countdown)
+           Elapsed = accumulatedMs + (now - startedAt) while running.
+           Timestamp-based, so interval frequency never causes drift;
+           the ticker only renders. Focus and Stopwatch never share state.
+           ============================== */
+        const SW_STORE_KEY = 'leo_stopwatch';
+
+        const SW = {
+            running: false,
+            elapsedMs: 0,     // accumulated across pauses
+            startedAt: null,  // absolute timestamp while running
+            timer: null
+        };
+
+        const swTime = document.getElementById('sw-time');
+        const swStart = document.getElementById('sw-start');
+        const swPause = document.getElementById('sw-pause');
+        const swResume = document.getElementById('sw-resume');
+        const swReset = document.getElementById('sw-reset');
+
+        function swElapsed() {
+            const live = (SW.running && SW.startedAt !== null) ? Date.now() - SW.startedAt : 0;
+            return Math.max(0, SW.elapsedMs + live);
+        }
+
+        function swFormat(ms) {
+            const totalTenths = Math.floor(Math.max(0, ms) / 100);
+            const tenths = totalTenths % 10;
+            const totalSecs = Math.floor(totalTenths / 10);
+            const s = totalSecs % 60;
+            const m = Math.floor(totalSecs / 60) % 60;
+            const h = Math.floor(totalSecs / 3600);
+            const pad = (n) => String(n).padStart(2, '0');
+            if (h > 0) return h + ':' + pad(m) + ':' + pad(s);
+            return pad(m) + ':' + pad(s) + '.' + tenths;
+        }
+
+        function swRender() {
+            if (swTime) swTime.textContent = swFormat(swElapsed());
+            if (swStart) swStart.disabled = SW.running;
+            if (swPause) swPause.disabled = !SW.running;
+            if (swResume) swResume.disabled = SW.running || SW.elapsedMs === 0;
+            if (swReset) swReset.disabled = !SW.running && SW.elapsedMs === 0;
+        }
+
+        function swPersist() {
+            try {
+                localStorage.setItem(SW_STORE_KEY, JSON.stringify({
+                    running: SW.running,
+                    elapsedMs: SW.elapsedMs,
+                    startedAt: SW.startedAt
+                }));
+            } catch (e) { /* storage unavailable — session simply not restored */ }
+        }
+
+        function swClearTicker() {
+            if (SW.timer !== null) { window.clearInterval(SW.timer); SW.timer = null; }
+        }
+
+        function swStartTicker() {
+            swClearTicker();
+            SW.timer = window.setInterval(swRender, 100);
+        }
+
+        function swRestore() {
+            try {
+                const raw = localStorage.getItem(SW_STORE_KEY);
+                if (!raw) return;
+                const d = JSON.parse(raw);
+                if (!d || typeof d !== 'object') return;
+                SW.elapsedMs = (typeof d.elapsedMs === 'number' && isFinite(d.elapsedMs) && d.elapsedMs >= 0)
+                    ? d.elapsedMs : 0;
+                if (d.running === true && typeof d.startedAt === 'number' && isFinite(d.startedAt)) {
+                    SW.running = true;
+                    SW.startedAt = d.startedAt;   // time passed while closed still counts
+                    swStartTicker();
+                } else {
+                    SW.running = false;
+                    SW.startedAt = null;
+                }
+            } catch (e) {
+                SW.running = false;
+                SW.elapsedMs = 0;
+                SW.startedAt = null;
+                swClearTicker();
+            }
+            swRender();
+        }
+
+        if (swStart) {
+            swStart.addEventListener('click', () => {
+                if (SW.running) return;
+                SW.startedAt = Date.now();
+                SW.running = true;
+                swStartTicker();
+                swPersist();
+                swRender();
+            });
+        }
+
+        if (swPause) {
+            swPause.addEventListener('click', () => {
+                if (!SW.running) return;
+                SW.elapsedMs = swElapsed();
+                SW.startedAt = null;
+                SW.running = false;
+                swClearTicker();
+                swPersist();
+                swRender();
+            });
+        }
+
+        if (swResume) {
+            swResume.addEventListener('click', () => {
+                if (SW.running) return;
+                SW.startedAt = Date.now();
+                SW.running = true;
+                swStartTicker();
+                swPersist();
+                swRender();
+            });
+        }
+
+        if (swReset) {
+            swReset.addEventListener('click', () => {
+                SW.running = false;
+                SW.elapsedMs = 0;
+                SW.startedAt = null;
+                swClearTicker();
+                swPersist();
+                swRender();
+            });
+        }
+
+        swRestore();
+        swRender();
 
         /* ==============================
            DI-6: PRODUCTIVITY & ACTIVITY
