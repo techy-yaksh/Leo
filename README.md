@@ -21,9 +21,9 @@
   - **Groq LPU** (`openai/gpt-oss-120b` default) for low-latency SSE streaming, tool routing, and conversation memory (`services/agent_service.py`).
   - **Google Gemini** (`gemini-3.8-flash` default) with `mss` screen capture (`services/vision_service.py`) for real-time visual screen analysis.
 - **Interruptible Voice Pipeline**:
-  - **Push-to-Talk (default)**: Hold `Right Alt` to record, release to transcribe (`services/speech_service.py`). Left Alt is not bound.
+  - **Push-to-Talk (default)**: Hold `F12` to record, release to transcribe (`services/speech_service.py`). Alt keys are not bound.
   - **Optional Wake Word**: The `openWakeWord` listener (`leo.onnx` if present, otherwise `hey_jarvis`) is **disabled by default** in Stage V1. Set `WAKE_WORD_ENABLED=True` to restore always-on detection; the implementation and models are unchanged.
-  - **Neural TTS**: Streaming **Microsoft Edge TTS** (`edge-tts`) with offline `pyttsx3` fallback (`services/audio_service.py`), plus instant speech interruption via `Right Alt`.
+  - **Neural TTS**: Streaming **Microsoft Edge TTS** (`edge-tts`) with offline `pyttsx3` fallback (`services/audio_service.py`), plus instant speech interruption via `F12`.
 - **Thread-Safe State Machine & OS Automation**:
   - Atomic state transitions across `IDLE`, `LISTENING`, `PROCESSING`, and `SPEAKING` (`services/state_service.py`).
   - Native Windows audio control (`pycaw`), app/browser launching, Spotify playback (`spotipy`), and web search (`duckduckgo-search`) via `services/system_service.py`.
@@ -35,8 +35,8 @@
 | Input | State / Mode | Action |
 | :--- | :--- | :--- |
 | `F8` | Global Hotkey | Toggle between **Collapsed Pill (`220×38`)** and **Expanded Dashboard (`580×440`)** |
-| `Right Alt` | Global (`IDLE`) | **Push-to-Talk (PTT)**: Hold to record, release to process |
-| `Right Alt` | Global (`SPEAKING`) | **Audio Interrupt**: Immediately stops TTS playback and switches to listening |
+| `F12` | Global (`IDLE`) | **Push-to-Talk (PTT)**: Hold to record, release to process |
+| `F12` | Global (`SPEAKING`) | **Audio Interrupt**: Immediately stops TTS playback and switches to listening |
 | Wake Word | Voice (opt-in) | Disabled by default; set `WAKE_WORD_ENABLED=True` to say *"Hey Jarvis"* (or custom `leo.onnx`) |
 
 ---

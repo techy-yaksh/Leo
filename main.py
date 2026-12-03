@@ -11,7 +11,7 @@ Restores the default launch state:
    via global hotkey F8 or UI controls.
 3. Global Hotkeys: Registered via `keyboard` (and pynput fallback):
     - F8: Toggles between the collapsed pill and the Maximized HUD.
-    - Right Alt: Push-to-Talk (Idle) or Instant Speech Interruption (Speaking).
+    - F12: Push-to-Talk (Idle) or Instant Speech Interruption (Speaking).
 """
 
 import sys
@@ -231,7 +231,7 @@ def main() -> None:
     print("=" * 70)
     print("  L.E.O. CYBERNETIC DESKTOP ORCHESTRATOR // INITIALIZING  ")
     print(f"  Base State: Top-Centre Pill ({config.PILL_WIDTH}x{config.PILL_HEIGHT}) "
-          f"| Hotkeys: [F8 -> Toggle HUD] [Right Alt -> PTT/Interrupt]")
+          f"| Hotkeys: [F8 -> Toggle HUD] [F12 -> PTT/Interrupt]")
     print(f"  AI Model: {config.GROQ_MODEL} | Vision: {config.GEMINI_MODEL}")
     print("=" * 70)
 
@@ -241,14 +241,14 @@ def main() -> None:
     # 2. Launch background service daemons (Flask server, voice input, hotkeys)
     threading.Thread(target=run_flask, daemon=True).start()
 
-    # Stage V1: voice input is Push-to-Talk only by default (hold Right Alt).
+    # Stage V1/V1.2: voice input is Push-to-Talk only by default (hold F12).
     # The always-on wake-word listener is preserved but started ONLY when
     # WAKE_WORD_ENABLED is set, so it never captures the microphone otherwise.
     if config.WAKE_WORD_ENABLED:
         threading.Thread(target=wake_word_listener, kwargs={"speak_func": speak}, daemon=True).start()
         print("[Voice] Wake-word listener ENABLED (always-on detection).")
     else:
-        print("[Voice] Wake-word listener DISABLED (Push-to-Talk only: hold Right Alt).")
+        print("[Voice] Wake-word listener DISABLED (Push-to-Talk only: hold F12).")
 
     threading.Thread(target=run_global_hotkeys_listener, daemon=True).start()
 

@@ -1,11 +1,11 @@
-"""
+﻿"""
 Stage V1 tests: Push-to-Talk voice activation + disabled always-on wake word.
 
 These are MOCKED unit tests. They exercise the real control flow of
 services/speech_service.py and main.py with fake keyboard hooks, fake PyAudio
 streams and a fake speech recognizer. They do NOT touch real hardware.
 
-MOCKED here (not verified): Windows Right Alt / AltGr key delivery, the actual
+Mocked here (not verified): Windows F12 key delivery, the actual
 microphone capture device, and real Google speech recognition.
 
 Run:  python -m unittest test_voice_v1 -v
@@ -158,12 +158,29 @@ class _KeyboardStub(types.ModuleType):
             raise RuntimeError("hook backend unavailable")
         self.handlers["release:" + name] = fn
 
+    # Scan-code map mirroring the REAL keyboard library on Windows
+    # (verified via key_to_scan_codes): F12 = (88,), F8 = (66,), F11 = (87,),
+    # 'right alt' = (56, 57400) [56 is LEFT ALT], 'alt gr' = (541,).
+    SCAN_CODES = {
+        "f12": (88,),
+        "f8": (66,),
+        "f11": (87,),
+        "right alt": (56, 57400),
+        "left alt": (56,),
+        "alt gr": (541,),
+    }
+
+    def key_to_scan_codes(self, key):
+        if isinstance(key, int):
+            return (key,)
+        if key in self.SCAN_CODES:
+            return self.SCAN_CODES[key]
+        raise ValueError(f"Key name {key!r} is not mapped in stub")
+
     def hook_key(self, key, fn):
         if self.fail:
             raise RuntimeError("hook backend unavailable")
-        # Mirror the real library: int -> exact scan code; name -> quirked map
-        # ('right alt' resolves to BOTH left alt (56) and right alt (57400)).
-        codes = (key,) if isinstance(key, int) else (56, 57400)
+        codes = self.key_to_scan_codes(key)
         for code in codes:
             self.key_hooks.setdefault(code, []).append(fn)
 
@@ -183,6 +200,7 @@ def _make_pynput():
         alt_l = object()
         alt_gr = object()
         f8 = object()
+        f12 = object()
 
     class Listener:
         instances = []
@@ -321,7 +339,7 @@ class VoiceV1Tests(unittest.TestCase):
     # ---- helpers ----
     def _press_with_usable_audio(self, seconds=1.0):
         """Start PTT and make it look like a long, non-empty recording."""
-        ss.handle_right_alt_press()
+        ss.handle_ptt_press()
         self.assertTrue(ss.is_ptt_recording)
         ss.ptt_audio_frames.extend([b"\x00\x00" * 1024] * 10)
         ss._ptt_started_at = time.time() - seconds
@@ -402,12 +420,12 @@ class VoiceV1Tests(unittest.TestCase):
         self.assertEqual(data.get("state"), "standby")
 
     # ==========================================================================
-    # Right Alt PTT lifecycle
+    # F12 PTT lifecycle (V1.2: F12 replaces Right Alt)
     # ==========================================================================
-    def test_05_right_alt_press_starts_recording(self):
+    def test_05_f12_press_starts_recording(self):
         sub = hud_events.register_subscriber()
         try:
-            ss.handle_right_alt_press()
+            ss.handle_ptt_press()
             self.assertTrue(ss.is_ptt_recording)
             self.assertEqual(state_machine.current_state, AssistantState.LISTENING)
             self.assertEqual(len(ss.ptt_pyaudio.opened), 1)
@@ -421,17 +439,19 @@ class VoiceV1Tests(unittest.TestCase):
         finally:
             hud_events.unregister_subscriber(sub)
 
-    def test_06_right_alt_release_stops_recording(self):
+    def test_06_f12_release_stops_recording(self):
         received = []
         ss._command_callback = received.append
         self._press_with_usable_audio()
-        ss.handle_right_alt_release()
+        ss.handle_ptt_release()
         self.assertFalse(ss.is_ptt_recording)
         self.assertIsNone(ss.ptt_stream)
         self.assertTrue(_wait_for(lambda: ss.recognizer.google_calls == 1))
         self.assertTrue(_wait_for(lambda: received == ["open notepad"]))
 
-    def test_07_left_alt_does_not_activate_ptt(self):
+    def test_07_alt_keys_do_not_activate_ptt(self):
+        """V1.2: the pynput fallback must react to F12 only. Neither Left Alt,
+        Right Alt, nor AltGr may start PTT."""
         keyboard_stub.fail = True
         try:
             with mock.patch.object(ss.time, "sleep", lambda *a, **k: None):
@@ -441,40 +461,56 @@ class VoiceV1Tests(unittest.TestCase):
         self.assertTrue(pynput_kb.Listener.instances)
         listener = pynput_kb.Listener.instances[-1]
 
-        listener.on_press(pynput_kb.Key.alt_l)
-        self.assertFalse(ss.is_ptt_recording)
+        for alt_key in (pynput_kb.Key.alt_l, pynput_kb.Key.alt_r, pynput_kb.Key.alt_gr):
+            listener.on_press(alt_key)
+            self.assertFalse(ss.is_ptt_recording, f"{alt_key} press must not start PTT")
+            listener.on_release(alt_key)
+            self.assertFalse(ss.is_ptt_recording, f"{alt_key} release must not stop PTT")
 
-        listener.on_release(pynput_kb.Key.alt_l)
-        self.assertFalse(ss.is_ptt_recording)
-
-        listener.on_press(pynput_kb.Key.alt_r)
+        listener.on_press(pynput_kb.Key.f12)
         self.assertTrue(ss.is_ptt_recording)
-        listener.on_release(pynput_kb.Key.alt_r)
+        listener.on_release(pynput_kb.Key.f12)
         self.assertFalse(ss.is_ptt_recording)
 
-    def test_07b_keyboard_module_binds_extended_right_alt_only(self):
-        """V1.1 regression: the keyboard-module hook must fire ONLY on the
-        extended Right Alt scan code (57400). Left Alt (56) and the synthetic
-        Ctrl+Alt 'alt gr' code (541) must never start PTT."""
+    def test_07b_keyboard_module_binds_f12_only(self):
+        """V1.2 regression: the keyboard-module hook must fire ONLY on F12
+        (scan code 88). Left Alt (56), Right Alt (57400), the synthetic
+        Ctrl+Alt 'alt gr' code (541), and other function keys (66=F8, 87=F11)
+        must never start PTT."""
         with mock.patch.object(ss.time, "sleep", lambda *a, **k: None):
             ss.run_global_hotkeys_listener()
 
+        # F12 must be hooked and start recording exactly once per press.
+        self.assertIn(88, keyboard_stub.key_hooks)
+        keyboard_stub.fire(88, keyboard_stub.KEY_DOWN, name="f12")
+        self.assertTrue(ss.is_ptt_recording)
+        keyboard_stub.fire(88, keyboard_stub.KEY_UP, name="f12")
+        self.assertFalse(ss.is_ptt_recording)
+
+        # Right Alt must be fully removed as a trigger (both scan codes).
+        keyboard_stub.fire(57400, keyboard_stub.KEY_DOWN, name="right alt")
+        self.assertFalse(ss.is_ptt_recording)
         keyboard_stub.fire(56, keyboard_stub.KEY_DOWN, name="left alt")
         self.assertFalse(ss.is_ptt_recording)
 
+        # Ctrl+Alt synthetic code and other function keys must not trigger.
         keyboard_stub.fire(541, keyboard_stub.KEY_DOWN, name="alt gr")
         self.assertFalse(ss.is_ptt_recording)
-
-        keyboard_stub.fire(57400, keyboard_stub.KEY_DOWN, name="right alt")
-        self.assertTrue(ss.is_ptt_recording)
-
-        keyboard_stub.fire(57400, keyboard_stub.KEY_UP, name="right alt")
+        keyboard_stub.fire(66, keyboard_stub.KEY_DOWN, name="f8")
+        self.assertFalse(ss.is_ptt_recording)
+        keyboard_stub.fire(87, keyboard_stub.KEY_DOWN, name="f11")
         self.assertFalse(ss.is_ptt_recording)
 
+    def test_07c_ptt_key_resolves_from_library(self):
+        """The PTT scan code must come from the keyboard library itself
+        (verified mapping), not a hardcoded guess."""
+        codes = ss._resolve_ptt_scan_codes()
+        self.assertEqual(codes, keyboard_stub.key_to_scan_codes('f12'))
+
     def test_08_duplicate_keydown_single_session(self):
-        ss.handle_right_alt_press()
-        ss.handle_right_alt_press()
-        ss.handle_right_alt_press()
+        ss.handle_ptt_press()
+        ss.handle_ptt_press()
+        ss.handle_ptt_press()
         self.assertTrue(ss.is_ptt_recording)
         self.assertEqual(len(ss.ptt_pyaudio.opened), 1)
 
@@ -482,39 +518,39 @@ class VoiceV1Tests(unittest.TestCase):
         received = []
         ss._command_callback = received.append
         self._press_with_usable_audio()
-        ss.handle_right_alt_release()
-        ss.handle_right_alt_release()
-        ss.handle_right_alt_release()
+        ss.handle_ptt_release()
+        ss.handle_ptt_release()
+        ss.handle_ptt_release()
         self.assertFalse(ss.is_ptt_recording)
         self.assertTrue(_wait_for(lambda: ss.recognizer.google_calls == 1))
         self.assertEqual(ss.recognizer.google_calls, 1)
 
     def test_10_very_short_press_safe(self):
-        ss.handle_right_alt_press()
-        ss.handle_right_alt_release()
+        ss.handle_ptt_press()
+        ss.handle_ptt_release()
         self.assertFalse(ss.is_ptt_recording)
         self.assertEqual(ss.recognizer.google_calls, 0)
         self.assertEqual(state_machine.current_state, AssistantState.IDLE)
 
     def test_11_empty_recording_no_processing(self):
-        ss.handle_right_alt_press()
+        ss.handle_ptt_press()
         ss.ptt_audio_frames = []
         ss._ptt_started_at = time.time() - 1.0
-        ss.handle_right_alt_release()
+        ss.handle_ptt_release()
         self.assertFalse(ss.is_ptt_recording)
         self.assertEqual(ss.recognizer.google_calls, 0)
         self.assertEqual(state_machine.current_state, AssistantState.IDLE)
 
     def test_12_recording_not_active_after_release(self):
         self._press_with_usable_audio()
-        ss.handle_right_alt_release()
+        ss.handle_ptt_release()
         self.assertFalse(ss.is_ptt_recording)
         self.assertIsNone(ss.ptt_stream)
         self.assertIsNone(ss._ptt_started_at)
         self.assertIsNone(ss._ptt_watchdog)
 
     def test_13_shutdown_cleans_up_recording(self):
-        ss.handle_right_alt_press()
+        ss.handle_ptt_press()
         stream = ss.ptt_stream
         ss.shutdown_voice()
         self.assertTrue(ss._voice_shutdown)
@@ -526,7 +562,7 @@ class VoiceV1Tests(unittest.TestCase):
 
     def test_13b_key_events_ignored_after_shutdown(self):
         ss.shutdown_voice()
-        ss.handle_right_alt_press()
+        ss.handle_ptt_press()
         self.assertFalse(ss.is_ptt_recording)
         self.assertEqual(len(ss.ptt_pyaudio.opened), 0)
 
@@ -536,7 +572,7 @@ class VoiceV1Tests(unittest.TestCase):
     def test_14_speaking_interruption_preserved(self):
         state_machine.transition_to(AssistantState.SPEAKING, "test_speaking")
         with mock.patch.object(ss, "request_stop_audio") as stop_mock:
-            ss.handle_right_alt_press()
+            ss.handle_ptt_press()
         stop_mock.assert_called_once()
         self.assertTrue(ss.is_ptt_recording)
         self.assertEqual(state_machine.current_state, AssistantState.LISTENING)
@@ -546,7 +582,7 @@ class VoiceV1Tests(unittest.TestCase):
         ss._command_callback = received.append
         ss.recognizer.result = "what is the weather"
         self._press_with_usable_audio()
-        ss.handle_right_alt_release()
+        ss.handle_ptt_release()
         self.assertTrue(_wait_for(lambda: ss.recognizer.google_calls == 1))
         self.assertTrue(_wait_for(lambda: received == ["what is the weather"]))
         self.assertTrue(ss.recognizer.recorded)

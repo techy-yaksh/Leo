@@ -58,7 +58,7 @@ SPEECH_DYNAMIC_ENERGY: bool = os.getenv("SPEECH_DYNAMIC_ENERGY", "False").lower(
 # WAKE-WORD CONFIGURATION
 # ==============================================================================
 # Stage V1: the always-on wake-word listener is DISABLED by default; voice
-# input is Push-to-Talk only (hold Right Alt). Set WAKE_WORD_ENABLED=True in
+# input is Push-to-Talk only (hold F12). Set WAKE_WORD_ENABLED=True in
 # the environment/.env to restore always-on wake detection. The wake-word
 # implementation, models and settings below are preserved and remain usable.
 WAKE_WORD_ENABLED: bool = os.getenv("WAKE_WORD_ENABLED", "False").lower() in ("true", "1", "yes")

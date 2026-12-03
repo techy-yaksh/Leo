@@ -4,7 +4,7 @@ PHASE 3: INTERRUPTIBLE AUDIO SYSTEM & THREAD-SAFE TTS
 ==============================================================================
 Provides a non-blocking, interruptible Text-to-Speech pipeline.
 Implements the global `stop_audio = False` interruption flag checked throughout
-the playback loop. If Right Alt is pressed while speaking, the playback aborts
+the playback loop. If F12 is pressed while speaking, the playback aborts
 immediately and returns the state machine to Listening.
 
 PHASE 1: PIPELINE OPTIMIZATION
@@ -102,7 +102,7 @@ _SYNTHESIS_SEMAPHORE = threading.Semaphore(TTS_MAX_CONCURRENT_REQUESTS)
 def request_stop_audio() -> None:
     """
     PHASE 3.3: Set stop_audio = True and immediately halt active sound card output.
-    Called when the user presses 'Right Alt' while State == Speaking.
+    Called when the user presses 'F12' while State == Speaking.
     C3.2: also halts the dedicated Sound channel and discards its queued Sound.
     """
     global stop_audio

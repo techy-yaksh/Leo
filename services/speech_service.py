@@ -3,9 +3,9 @@
 PHASE 1 & 3: GLOBAL HOTKEYS & INTERRUPTIBLE PUSH-TO-TALK LISTENER
 ==============================================================================
 Implements:
-- `keyboard` module global hotkey listeners for F8 and Right Alt.
+- `keyboard` module global hotkey listeners for F8 and F12.
 - F8: Toggles between Base HUD (Floating Logo 150x150) and Maximized/Expanded HUD.
-- Right Alt:
+- F12 (Stage V1.2, replaces Right Alt):
   * If State == Speaking: Raises stop_audio=True, halts audio, instantly switches to Listening.
   * If State == Idle: Initiates Push-to-Talk.
 - Thread-safe state transitions and offline wake-word monitoring.
@@ -278,11 +278,11 @@ def shutdown_voice() -> None:
 
 
 # ============================================================================
-# PHASE 1 & 3: HOTKEY EVENT HANDLERS (RIGHT ALT & F8)
+# PHASE 1 & 3: HOTKEY EVENT HANDLERS (F12 & F8)
 # ============================================================================
-def handle_right_alt_press() -> None:
+def handle_ptt_press() -> None:
     """
-    PHASE 3.3: Right Alt keypress handler.
+    STAGE V1.2: F12 (Push-to-Talk) keypress handler.
     - If State == Speaking: sets stop_audio = True, halts audio, instantly switches to Listening.
     - If State == Idle: initiates standard Push-to-Talk.
     Duplicate key-downs are absorbed by start_ptt()'s session guard.
@@ -293,7 +293,7 @@ def handle_right_alt_press() -> None:
     current_state = state_machine.current_state
 
     if current_state == AssistantState.SPEAKING:
-        print("\n[Hotkey] Right Alt pressed during SPEAKING -> INTERRUPTING AUDIO OUTPUT!")
+        print("\n[Hotkey] F12 pressed during SPEAKING -> INTERRUPTING AUDIO OUTPUT!")
         request_stop_audio()
         state_machine.transition_to(AssistantState.LISTENING, "speech_interrupted_by_user")
         start_ptt()
@@ -301,8 +301,8 @@ def handle_right_alt_press() -> None:
         start_ptt()
 
 
-def handle_right_alt_release() -> None:
-    """Right Alt release handler: concludes audio recording (idempotent)."""
+def handle_ptt_release() -> None:
+    """F12 release handler: concludes audio recording (idempotent)."""
     if _voice_shutdown:
         return
     if is_ptt_recording:
@@ -321,59 +321,65 @@ def handle_f8_press() -> None:
 
 
 # ============================================================================
-# STAGE V1.1: PRECISE RIGHT ALT BINDING
+# STAGE V1.2: F12 PUSH-TO-TALK BINDING
 # ============================================================================
-# The `keyboard` library maps the NAME 'right alt' to scan codes (56, 57400),
-# where 56 is LEFT ALT — so on_press_key('right alt', ...) historically fired
-# on Left Alt as well (Alt+Tab, menus, ...) and silently started PTT. The
-# synthetic 'alt gr' code (541) is emitted by the library for ANY Left
-# Ctrl+Alt combo, so binding it fired PTT on Ctrl+Alt shortcuts.
-#
-# Fix: bind strictly to 57400, the extended Windows scan code for VK_RMENU.
-# A physical AltGr press still delivers VK_RMENU, so European AltGr users are
-# covered; Left Alt (56) and the synthetic Ctrl+Alt code (541) never match.
-_RIGHT_ALT_SCAN_CODE = 57400
+# V1.2: PTT moved from Right Alt to F12. Right Alt was unreliable on the HP
+# EliteBook (and the library's name mapping for 'right alt' is over-broad,
+# see V1.1 history). F12 has a clean single scan-code mapping in the
+# `keyboard` library (verified: key_to_scan_codes('f12') == (88,)), is bound
+# by no other L.E.O. action (only F8 is used), and resolves at runtime below
+# so no scan code is hardcoded blindly.
+_PTT_KEY_NAME = 'f12'
+
+
+def _resolve_ptt_scan_codes() -> tuple[int, ...]:
+    """Resolve the PTT key's scan code(s) from the keyboard library itself."""
+    codes = keyboard.key_to_scan_codes(_PTT_KEY_NAME)
+    return tuple(codes)
 
 
 def _keyboard_module_key_event(event) -> None:
-    """Dispatch one hooked Right Alt key event (down -> press, up -> release)."""
+    """Dispatch one hooked F12 key event (down -> press, up -> release)."""
     if event.event_type == keyboard.KEY_DOWN:
-        handle_right_alt_press()
+        handle_ptt_press()
     elif event.event_type == keyboard.KEY_UP:
-        handle_right_alt_release()
+        handle_ptt_release()
 
 
 def run_global_hotkeys_listener() -> None:
     """
-    Register and run global low-level hooks for F8 and Right Alt using the `keyboard` module,
+    Register and run global low-level hooks for F8 and F12 using the `keyboard` module,
     with pynput as a resilient secondary fallback hook.
     """
     time.sleep(1.0)
-    print("[Global Hotkeys] Initializing 'keyboard' module listeners for F8 and Right Alt...")
+    print("[Global Hotkeys] Initializing 'keyboard' module listeners for F8 and F12...")
 
     try:
         # Register F8 for UI toggle
         keyboard.add_hotkey('f8', handle_f8_press)
 
-        # Hook ONLY the extended Right Alt scan code (VK_RMENU). Binding by
-        # the NAME 'right alt' would also hook scan code 56 (Left Alt).
-        keyboard.hook_key(_RIGHT_ALT_SCAN_CODE, _keyboard_module_key_event)
+        # Hook F12 by its library-resolved scan code(s). Verified mapping:
+        # key_to_scan_codes('f12') == (88,) — a single unambiguous code, so
+        # unlike 'right alt' there is no Left Alt / synthetic-code over-match.
+        ptt_codes = _resolve_ptt_scan_codes()
+        for code in ptt_codes:
+            keyboard.hook_key(code, _keyboard_module_key_event)
 
-        print("[Global Hotkeys] 'keyboard' listeners active: [F8 -> Toggle HUD] | [Right Alt -> PTT/Interrupt].")
+        print(f"[Global Hotkeys] 'keyboard' listeners active: [F8 -> Toggle HUD] | [F12 -> PTT/Interrupt] (scan codes: {ptt_codes}).")
     except Exception as e:
         print(f"[Keyboard Module Hook Error]: {e}. Activating pynput hook fallback...")
 
-        # Resilient fallback with pynput. Key.alt_r maps to VK_RMENU exactly,
-        # so Left Alt (Key.alt_l) can never activate PTT.
+        # Resilient fallback with pynput. pynput_keyboard.Key.f12 maps to
+        # VK_F12 exactly, so no other key can activate PTT.
         def pynput_on_press(key):
             if key == pynput_keyboard.Key.f8:
                 handle_f8_press()
-            elif key == pynput_keyboard.Key.alt_r:
-                handle_right_alt_press()
+            elif key == pynput_keyboard.Key.f12:
+                handle_ptt_press()
 
         def pynput_on_release(key):
-            if key == pynput_keyboard.Key.alt_r:
-                handle_right_alt_release()
+            if key == pynput_keyboard.Key.f12:
+                handle_ptt_release()
 
         listener = pynput_keyboard.Listener(on_press=pynput_on_press, on_release=pynput_on_release)
         listener.daemon = True

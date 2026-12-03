@@ -1887,7 +1887,7 @@
                         </svg>
                         <span class="btn-ghost-label">Analyze Screen</span>
                     </button>
-                    <span class="topbar-hint"><kbd>Right Alt</kbd> Talk · Interrupt</span>
+                    <span class="topbar-hint"><kbd>F12</kbd> Talk · Interrupt</span>
                     <button class="btn-icon" id="btn-toggle-hud" title="Collapse to floating widget — F8">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="m9 9-4 4 4 4"/>
@@ -1964,7 +1964,7 @@
 
                     <div class="state-readout">
                         <div class="state-word" id="rail-state-word">Standby</div>
-                        <div class="state-desc" id="rail-state-desc">Idle. Type a command below, or hold Right Alt to talk.</div>
+                        <div class="state-desc" id="rail-state-desc">Idle. Type a command below, or hold F12 to talk.</div>
                     </div>
 
                     <div class="waveform" id="spectrum-bars">
@@ -2008,7 +2008,7 @@
                         </div>
                     </div>
 
-                    <button class="mic-action" id="btn-mic" title="Push-to-Talk — hold Right Alt, or click">
+                    <button class="mic-action" id="btn-mic" title="Push-to-Talk — hold F12, or click">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <rect x="9" y="3" width="6" height="11" rx="3"/>
                             <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/>
@@ -2019,7 +2019,7 @@
 
                     <div class="hotkeys">
                         <div class="hk-row"><kbd>F8</kbd><span>Collapse HUD</span></div>
-                        <div class="hk-row"><kbd>Right Alt</kbd><span>Talk · Interrupt</span></div>
+                        <div class="hk-row"><kbd>F12</kbd><span>Talk · Interrupt</span></div>
                     </div>
                 </aside>
 
@@ -2265,10 +2265,10 @@
         let hasInteracted = false;
 
         const STATE_META = {
-            standby: { label: 'STANDBY', word: 'Standby', desc: 'Idle. Type a command below, or hold Right Alt to talk.' },
-            listening: { label: 'LISTENING', word: 'Listening', desc: 'Capturing your voice. Release Right Alt when you are done.' },
+            standby: { label: 'STANDBY', word: 'Standby', desc: 'Idle. Type a command below, or hold F12 to talk.' },
+            listening: { label: 'LISTENING', word: 'Listening', desc: 'Capturing your voice. Release F12 when you are done.' },
             thinking: { label: 'THINKING', word: 'Thinking', desc: 'Querying the Groq engine. One moment…' },
-            speaking: { label: 'SPEAKING', word: 'Speaking', desc: 'Tap Right Alt anytime to interrupt and talk.' }
+            speaking: { label: 'SPEAKING', word: 'Speaking', desc: 'Tap F12 anytime to interrupt and talk.' }
         };
 
         function applyState(state) {
@@ -2301,7 +2301,7 @@
                     micBtnLabel.textContent = 'Listening…';
                 } else {
                     btnMic.classList.remove('active');
-                    micBtnLabel.textContent = 'Hold Alt / Click';
+                    micBtnLabel.textContent = 'Hold F12 / Click';
                 }
             }
 
