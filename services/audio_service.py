@@ -144,6 +144,15 @@ def ensure_audio_driver() -> bool:
         return False
 
 
+def _code_block_summary() -> str:
+    """Mode-aware spoken placeholder used in place of a fenced code block."""
+    butler = (config.LEO_PERSONA_MODE or "butler").strip().lower() != "neutral"
+    return (
+        "I've placed the code snippet on your display, Sir." if butler
+        else "I've placed the code snippet on your display."
+    )
+
+
 def clean_tts_text(text: str) -> str:
     """
     Sanitize LLM output for speech synthesis (UI text is untouched: the SSE
@@ -158,11 +167,7 @@ def clean_tts_text(text: str) -> str:
     """
     if not text:
         return ""
-    butler = (config.LEO_PERSONA_MODE or "butler").strip().lower() != "neutral"
-    code_summary = (
-        "I've placed the code snippet on your display, Sir." if butler
-        else "I've placed the code snippet on your display."
-    )
+    code_summary = _code_block_summary()
     # Fenced code blocks (``` or ~~~) -> spoken summary; an unclosed fence
     # (streaming tail) is treated as a code block too.
     text = re.sub(r"```.*?```", " " + code_summary + " ", text, flags=re.DOTALL)
@@ -170,12 +175,13 @@ def clean_tts_text(text: str) -> str:
     text = re.sub(r"```.*$", " " + code_summary + " ", text, flags=re.DOTALL)
     # Markdown images/links -> their label text; bare URLs -> "link".
     text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\[([^\]]*)\]\(([^)]*)\)", r"\1", text)
     text = re.sub(r"https?://\S+", "link", text)
     # Inline code: drop the backticks, keep the identifier itself.
     text = re.sub(r"`([^`]*)`", r"\1", text)
-    # Strip residual markdown markers (bold/italic/headers/blockquotes).
-    text = re.sub(r'[*_~#>]+', '', text)
+    # Strip residual markdown markers (bold/italic/headers/blockquotes) and
+    # any lone backtick left after paired inline code was unwrapped.
+    text = re.sub(r'[*_~#>`]+', '', text)
     return re.sub(r'\s+', ' ', text).strip()
 
 
@@ -986,17 +992,68 @@ class SpeechSession:
         self._finished = False
         self._ended = False
         self._cancelled = False
+        # Streaming code-fence guard state: a fenced block (``` ... ```) can
+        # span many SSE token chunks, so the suppression flag and any partial
+        # fence (a trailing ` or ``) must persist across feed() calls.
+        self._in_code_block = False
+        self._fence_hold = ""
         # PHASE 2.0 compatibility: creating a session is fresh user intent, so
         # consume any stale interrupt flag left over from a previous turn.
         # The pipeline re-checks the flag under the playback lock, so an
         # interrupt raised after this point is still honored.
         reset_stop_audio()
 
+    def _filter_code_stream(self, text: str) -> str:
+        """
+        Stateful streaming code-fence guard (multi-chunk safe).
+
+        Suppresses everything between an opening ``` fence and its closing
+        ``` fence across any number of feed() calls, emitting the spoken
+        code-block placeholder exactly once per block. A trailing ` or `` at
+        a chunk boundary is held back until the next feed so a fence split
+        across SSE tokens is still detected. Returns the speakable text for
+        this chunk (possibly empty).
+        """
+        out: list[str] = []
+        buffer = self._fence_hold + text
+        self._fence_hold = ""
+        while buffer:
+            if self._in_code_block:
+                idx = buffer.find("```")
+                if idx == -1:
+                    # Suppress the chunk; hold back a possible partial
+                    # closing fence at the tail.
+                    hold = 2 if buffer.endswith("``") else (1 if buffer.endswith("`") else 0)
+                    self._fence_hold = buffer[-hold:] if hold else ""
+                    return "".join(out)
+                # Closing fence: drop through it and resume normal text.
+                self._in_code_block = False
+                buffer = buffer[idx + 3:]
+                continue
+            idx = buffer.find("```")
+            if idx == -1:
+                # Normal text; hold back a possible partial opening fence.
+                hold = 2 if buffer.endswith("``") else (1 if buffer.endswith("`") else 0)
+                if hold:
+                    self._fence_hold = buffer[-hold:]
+                    buffer = buffer[:-hold]
+                out.append(buffer)
+                return "".join(out)
+            # Opening fence: speak what came before it, then the placeholder
+            # exactly once, and start suppressing.
+            out.append(buffer[:idx])
+            out.append(" " + _code_block_summary() + " ")
+            self._in_code_block = True
+            buffer = buffer[idx + 3:]
+        return "".join(out)
+
     def feed(self, sentence: str) -> None:
-        """Queue one completed sentence (FIFO). Ignored after end()/cancel()."""
+        """Queue one completed sentence (FIFO). Ignored after end()/cancel().
+        Fenced code blocks spanning multiple streamed chunks are suppressed
+        here and replaced by the spoken placeholder (once per block)."""
         if not sentence:
             return
-        text = clean_tts_text(sentence).strip()
+        text = clean_tts_text(self._filter_code_stream(sentence)).strip()
         if not text:
             return
         with self._lock:
@@ -1013,6 +1070,14 @@ class SpeechSession:
                 return
             self._ended = True
             self._ensure_worker()
+        # Flush the partial-fence hold: inside a code block it is code (drop);
+        # outside, it is at most a stray backtick that clean_tts_text removes.
+        if self._fence_hold and not self._in_code_block:
+            text = clean_tts_text(self._fence_hold).strip()
+            if text:
+                self._phrase_queue.put(text)
+        self._fence_hold = ""
+        self._in_code_block = False
         self._phrase_queue.put(_STREAM_END)
 
     def cancel(self) -> None:
@@ -1026,6 +1091,10 @@ class SpeechSession:
             if self._finished:
                 return
             self._cancelled = True
+        # Reset the streaming code-fence guard so an interrupted session can
+        # never leak suppression state into a new turn.
+        self._in_code_block = False
+        self._fence_hold = ""
         self._abort_event.set()
         # Discard queued sentences (and the sentinel, if any).
         while True:
