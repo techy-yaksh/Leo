@@ -49,10 +49,19 @@ FRONTEND_TEMPLATE: str = "leo_frontend.html"
 # ==============================================================================
 # AUDIO & NEURAL TTS CONFIGURATION
 # ==============================================================================
-TTS_VOICE: str = os.getenv("TTS_VOICE", "en-US-AndrewNeural").strip()
-TTS_RATE: str = os.getenv("TTS_RATE", "+5%").strip()
+TTS_VOICE: str = os.getenv("TTS_VOICE", "en-GB-RyanNeural").strip()
+TTS_RATE: str = os.getenv("TTS_RATE", "-3%").strip()
+TTS_PITCH: str = os.getenv("TTS_PITCH", "-2Hz").strip()
 SPEECH_ENERGY_THRESHOLD: int = int(os.getenv("SPEECH_ENERGY_THRESHOLD", "150"))
 SPEECH_DYNAMIC_ENERGY: bool = os.getenv("SPEECH_DYNAMIC_ENERGY", "False").lower() in ("true", "1", "yes")
+
+# ==============================================================================
+# PERSONA CONFIGURATION
+# ==============================================================================
+# "butler" (default): JARVIS-style persona - addresses the user as "Sir",
+# calm dry wit, speakable replies. "neutral": plain assistant, no persona.
+_persona_mode_env = os.getenv("LEO_PERSONA_MODE", "butler").strip().lower()
+LEO_PERSONA_MODE: str = _persona_mode_env if _persona_mode_env in ("butler", "neutral") else "butler"
 
 # ==============================================================================
 # WAKE-WORD CONFIGURATION

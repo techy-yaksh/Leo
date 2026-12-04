@@ -257,7 +257,10 @@ def execute_intent(user_text: str) -> str:
             try:
                 unique_file = os.path.join(tempfile.gettempdir(), f"leo_bye_{uuid.uuid4().hex[:6]}.mp3")
                 asyncio.run(
-                    edge_tts.Communicate("Powering down system. Goodbye.", config.TTS_VOICE, rate=config.TTS_RATE).save(unique_file)
+                    edge_tts.Communicate(
+                        "Powering down system. Goodbye.",
+                        config.TTS_VOICE, rate=config.TTS_RATE, pitch=config.TTS_PITCH
+                    ).save(unique_file)
                 )
                 pygame.mixer.music.load(unique_file)
                 pygame.mixer.music.play()

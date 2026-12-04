@@ -145,11 +145,37 @@ def ensure_audio_driver() -> bool:
 
 
 def clean_tts_text(text: str) -> str:
-    """Clean markdown markers, code symbols, and URLs for natural pronunciation."""
+    """
+    Sanitize LLM output for speech synthesis (UI text is untouched: the SSE
+    stream feeds leo_frontend.html directly, this runs only inside the TTS
+    paths speak() / SpeechSession.feed()).
+
+    - Fenced code blocks become a brief spoken summary instead of raw code.
+    - Markdown links/images collapse to their label; URLs become "link".
+    - Inline code keeps its content, minus backticks.
+    - Remaining markdown markers (*, _, ~, #, >) are stripped.
+    - Sentence punctuation (. , ? !) is preserved for natural Edge TTS pauses.
+    """
     if not text:
         return ""
-    text = re.sub(r'[*_~`#>]', '', text)
-    text = re.sub(r'https?://\S+', 'link', text)
+    butler = (config.LEO_PERSONA_MODE or "butler").strip().lower() != "neutral"
+    code_summary = (
+        "I've placed the code snippet on your display, Sir." if butler
+        else "I've placed the code snippet on your display."
+    )
+    # Fenced code blocks (``` or ~~~) -> spoken summary; an unclosed fence
+    # (streaming tail) is treated as a code block too.
+    text = re.sub(r"```.*?```", " " + code_summary + " ", text, flags=re.DOTALL)
+    text = re.sub(r"~~~.*?~~~", " " + code_summary + " ", text, flags=re.DOTALL)
+    text = re.sub(r"```.*$", " " + code_summary + " ", text, flags=re.DOTALL)
+    # Markdown images/links -> their label text; bare URLs -> "link".
+    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"https?://\S+", "link", text)
+    # Inline code: drop the backticks, keep the identifier itself.
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    # Strip residual markdown markers (bold/italic/headers/blockquotes).
+    text = re.sub(r'[*_~#>]+', '', text)
     return re.sub(r'\s+', ' ', text).strip()
 
 
@@ -380,7 +406,9 @@ def _synthesize_sentence(phrase: str, voice: str, out_path: str) -> bool:
         if stop_audio:
             return False
         try:
-            asyncio.run(edge_tts.Communicate(phrase, voice, rate=config.TTS_RATE).save(out_path))
+            asyncio.run(edge_tts.Communicate(
+                phrase, voice, rate=config.TTS_RATE, pitch=config.TTS_PITCH
+            ).save(out_path))
             # Guard against a service returning an empty/invalid file.
             if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
                 return True

@@ -84,13 +84,39 @@ def capture_screen_b64(max_width: int = 1600, max_height: int = 1000) -> str:
 # ============================================================================
 # PHASE 4.3 & 4.4: GEMINI 3.8 FLASH MULTIMODAL INTEGRATION
 # ============================================================================
+# Vision persona framing (kept out of agent_service to avoid a circular
+# import: agent_service imports vision_service). Respects
+# config.LEO_PERSONA_MODE so screen analysis matches L.E.O.'s voice while
+# leaving visual accuracy untouched.
+_VISION_BUTLER_PREFIX = (
+    "You are L.E.O., the user's AI butler. Answer the user's question about the "
+    "screen in character: address the user as \"Sir\" sparingly (opening or "
+    "closing), calm dry wit, 1-3 speakable sentences, no markdown or emoji. "
+    "Report every fact, name, number and technical detail exactly as seen - "
+    "accuracy is never sacrificed for style.\n\n"
+)
+_VISION_NEUTRAL_PREFIX = (
+    "Answer the user's question about the screen accurately and concisely in "
+    "plain prose, without markdown or emoji.\n\n"
+)
+
+
+def _vision_persona_prefix() -> str:
+    if (config.LEO_PERSONA_MODE or "butler").strip().lower() == "neutral":
+        return _VISION_NEUTRAL_PREFIX
+    return _VISION_BUTLER_PREFIX
+
+
 def analyze_screen_with_gemini(prompt: str, b64_img: Optional[str] = None) -> str:
     """
     Sends the user prompt and the base64 screen image to the `gemini-3.8-flash`
-    multimodal model using the official Google GenAI SDK.
+    multimodal model using the official Google GenAI SDK. The prompt is framed
+    by the active persona (config.LEO_PERSONA_MODE) without altering the
+    visual payload or accuracy.
     """
     start_time = time.time()
     b64_data = b64_img or capture_screen_b64()
+    framed_prompt = _vision_persona_prefix() + prompt
 
     if not b64_data:
         return (
@@ -113,7 +139,7 @@ def analyze_screen_with_gemini(prompt: str, b64_img: Optional[str] = None) -> st
                         {
                             "role": "user",
                             "content": [
-                                {"type": "text", "text": prompt},
+                                {"type": "text", "text": framed_prompt},
                                 {
                                     "type": "image_url",
                                     "image_url": {"url": f"data:image/jpeg;base64,{b64_data}"}
@@ -145,7 +171,7 @@ def analyze_screen_with_gemini(prompt: str, b64_img: Optional[str] = None) -> st
         interaction = client.interactions.create(
             model=config.GEMINI_MODEL,
             input=[
-                {"type": "text", "text": prompt},
+                {"type": "text", "text": framed_prompt},
                 {"type": "image", "data": b64_data, "mime_type": "image/jpeg"}
             ]
         )
@@ -160,7 +186,7 @@ def analyze_screen_with_gemini(prompt: str, b64_img: Optional[str] = None) -> st
             response = client.models.generate_content(
                 model=config.GEMINI_MODEL,
                 contents=[
-                    prompt,
+                    framed_prompt,
                     {"mime_type": "image/jpeg", "data": base64.b64decode(b64_data)}
                 ]
             )
