@@ -2463,6 +2463,18 @@
                         } else if (evt.type === 'reminder_due' && evt.data) {
                             /* DI-6: reminder fired — toast anywhere in the dashboard. */
                             if (typeof pdShowReminderNotice === 'function') pdShowReminderNotice(evt.data);
+                        } else if (evt.type === 'notice' && evt.data && evt.data.message) {
+                            /* Voice-input feedback ("no speech captured"): flash
+                               the rail status line. Applied on a short delay so it
+                               lands AFTER the IDLE state event that follows it on
+                               the same stream, and only if no newer state has
+                               taken over (e.g. the user pressed F12 again). */
+                            const noticeState = currentState;
+                            setTimeout(function () {
+                                if (currentState === noticeState && railStateDesc) {
+                                    railStateDesc.textContent = evt.data.message;
+                                }
+                            }, 350);
                         }
                     } catch (err) { /* ignore malformed frames */ }
                 };
@@ -2675,12 +2687,41 @@
             });
         });
 
+        /* F12 push-to-talk while the HUD window itself has focus: the global
+           keyboard hooks cover background use, but some Windows setups swallow
+           the hook when pywebview is focused. These handlers call the Flask
+           PTT endpoints; start/stop are idempotent so a double trigger from
+           both the hook and this path is harmless. */
+        let pttHeld = false;
+        function pttStart() {
+            if (pttHeld) return;
+            pttHeld = true;
+            fetch('/ptt_start', { method: 'POST' }).catch(function () {});
+        }
+        function pttStop() {
+            if (!pttHeld) return;
+            pttHeld = false;
+            fetch('/ptt_stop', { method: 'POST' }).catch(function () {});
+        }
+
         window.addEventListener('keydown', (e) => {
             if (e.key === 'F8' || e.code === 'F8') {
                 e.preventDefault();
                 toggleExpand();
+            } else if (e.key === 'F12' || e.code === 'F12') {
+                e.preventDefault();
+                if (!e.repeat) pttStart();
             }
         });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'F12' || e.code === 'F12') {
+                e.preventDefault();
+                pttStop();
+            }
+        });
+
+        window.addEventListener('blur', pttStop);
 
         /* DI-1: telemetry polling is gated — paused while the pill is
            collapsed, resumed when the expanded dashboard needs it. The

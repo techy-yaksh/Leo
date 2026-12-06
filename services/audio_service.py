@@ -32,13 +32,13 @@ allows incremental feeding (feed()/end()/cancel()) for future LLM streaming.
 Synthesis concurrency is capped globally (not per turn) via a shared semaphore.
 """
 
-import os
+import io
 import re
 import sys
 import uuid
 import queue
+import random
 import asyncio
-import tempfile
 import threading
 import time
 from collections import OrderedDict
@@ -70,7 +70,7 @@ stop_audio: bool = False
 # PHASE 1: PIPELINE TUNING CONSTANTS
 # ============================================================================
 # Maximum simultaneous Edge-TTS synthesis requests.
-TTS_MAX_CONCURRENT_REQUESTS = 2
+TTS_MAX_CONCURRENT_REQUESTS = 3
 # Bounded retries per sentence (attempts = TTS_MAX_SYNTHESIS_ATTEMPTS + retries
 # is expressed explicitly as TTS_MAX_SYNTHESIS_ATTEMPTS below).
 TTS_MAX_SYNTHESIS_ATTEMPTS = 3
@@ -97,6 +97,79 @@ _STREAM_END = object()
 # speak() turns and SpeechSession instances), so at most
 # TTS_MAX_CONCURRENT_REQUESTS Edge-TTS requests are in flight system-wide.
 _SYNTHESIS_SEMAPHORE = threading.Semaphore(TTS_MAX_CONCURRENT_REQUESTS)
+
+# ============================================================================
+# DELAYED STARTER CUES (Option B): pre-cached JARVIS acknowledgments
+# ============================================================================
+# If the first response audio is not ready 600 ms after a turn starts, one of
+# these short cues plays to eliminate dead air. Cues are synthesized ONCE at
+# startup (background thread) into RAM; the query path never synthesizes one.
+STARTER_CUE_DELAY = 0.60
+_STARTER_CUE_PHRASES = (
+    "One moment Sir.",
+    "Let me check Sir.",
+    "Looking into that Sir.",
+    "Right away Sir.",
+)
+_starter_cues: dict[str, bytes] = {}
+_starter_lock = threading.Lock()
+_starter_last_phrase: Optional[str] = None
+_starter_prewarm_started = False
+
+
+def _starter_cues_enabled() -> bool:
+    """Starter cues are a butler-persona behavior only."""
+    return (config.LEO_PERSONA_MODE or "butler").strip().lower() != "neutral"
+
+
+def _prewarm_starter_cues_worker() -> None:
+    """Synthesize every starter cue once, into memory. Never raises."""
+    for phrase in _STARTER_CUE_PHRASES:
+        try:
+            audio = _synthesize_sentence_bytes(phrase, config.TTS_VOICE)
+        except Exception as e:
+            print(f"[TTS Cue] Starter cue synthesis error ({phrase!r}): {e}")
+            continue
+        if audio:
+            with _starter_lock:
+                _starter_cues[phrase] = audio
+    with _starter_lock:
+        cached = len(_starter_cues)
+    print(f"[TTS Cue] Starter cues cached: {cached}/{len(_STARTER_CUE_PHRASES)} "
+          f"(voice={config.TTS_VOICE}, rate={config.TTS_RATE}).")
+
+
+def prewarm_starter_cues() -> None:
+    """Kick off background starter-cue caching (non-blocking, idempotent).
+
+    Graceful no-op when the persona is neutral or synthesis fails (offline):
+    turns simply proceed without cues.
+    """
+    global _starter_prewarm_started
+    if not _starter_cues_enabled():
+        return
+    with _starter_lock:
+        if _starter_prewarm_started:
+            return
+        _starter_prewarm_started = True
+    threading.Thread(target=_prewarm_starter_cues_worker,
+                     name="leo-cue-prewarm", daemon=True).start()
+
+
+def _play_starter_cue(abort_event: Optional[threading.Event] = None) -> None:
+    """Play one cached cue (never the same one twice in a row)."""
+    global _starter_last_phrase
+    with _starter_lock:
+        if not _starter_cues:
+            return
+        choices = [p for p in _starter_cues if p != _starter_last_phrase]
+        if not choices:
+            choices = list(_starter_cues)
+        phrase = random.choice(choices)
+        _starter_last_phrase = phrase
+        audio = _starter_cues[phrase]
+    print(f"[TTS Cue] Playing starter cue: {phrase!r}")
+    _play_sound_bytes(audio, abort_event)
 
 
 def request_stop_audio() -> None:
@@ -163,6 +236,8 @@ def clean_tts_text(text: str) -> str:
     - Markdown links/images collapse to their label; URLs become "link".
     - Inline code keeps its content, minus backticks.
     - Remaining markdown markers (*, _, ~, #, >) are stripped.
+    - Pre-vocative commas before "Sir" are dropped so Edge TTS speaks it in
+      stride instead of inserting a clause pause and downward drop.
     - Sentence punctuation (. , ? !) is preserved for natural Edge TTS pauses.
     """
     if not text:
@@ -182,6 +257,9 @@ def clean_tts_text(text: str) -> str:
     # Strip residual markdown markers (bold/italic/headers/blockquotes) and
     # any lone backtick left after paired inline code was unwrapped.
     text = re.sub(r'[*_~#>`]+', '', text)
+    # Pre-vocative comma smoothing: ", Sir" -> " Sir" (case-insensitive) so
+    # the vocative flows in-stride rather than as a separate clause.
+    text = re.sub(r",\s*(Sir\b)", r" \1", text, flags=re.IGNORECASE)
     return re.sub(r'\s+', ' ', text).strip()
 
 
@@ -203,6 +281,10 @@ _INITIAL_RE = re.compile(r'(?:^|[\s(])[^.!?()\s]{1}\.$')
 # attached to what follows, short enough to start speech noticeably earlier
 # than waiting for the sentence end.
 _PHRASE_SPLIT_MIN_CHARS = 40
+# First spoken chunk of a response may split on a clause boundary much
+# earlier: getting SOME audio playing fast matters more than cadence for
+# the very first words the user hears.
+_FIRST_CHUNK_SPLIT_MIN_CHARS = 24
 # Hard cap: a chunk longer than this is split at the last whitespace even
 # without punctuation, so a runaway clause can't stall speech or produce an
 # oversized synthesis request.
@@ -222,14 +304,16 @@ def _is_url_tail(buffer: str, end: int) -> bool:
 # STAGE C2 / C3.1: Incremental sentence extraction for streaming speech
 # sessions. Returns (complete_chunks, remaining_buffer) without mutating the
 # buffer. C3.1 adds phrase-boundary and max-length splitting.
-def extract_complete_sentences(buffer: str) -> "tuple[list[str], str]":
+def extract_complete_sentences(buffer: str, first_chunk: bool = False) -> "tuple[list[str], str]":
     """Pop complete speech chunks off the front of a growing LLM text buffer.
 
     Lightweight streaming splitter with an adaptive boundary hierarchy:
       1. Sentence terminators (.!?) — always split (never inside a decimal,
          abbreviation, initial, or URL).
       2. Strong phrase boundaries (,;:) — split only when the pending chunk
-         has reached _PHRASE_SPLIT_MIN_CHARS.
+         has reached _PHRASE_SPLIT_MIN_CHARS (or _FIRST_CHUNK_SPLIT_MIN_CHARS
+         when first_chunk is True, i.e. nothing has been spoken yet in this
+         response, so the first audible words start as early as possible).
       3. _CHUNK_MAX_CHARS exceeded with no boundary — split at the last
          whitespace.
 
@@ -294,12 +378,15 @@ def extract_complete_sentences(buffer: str) -> "tuple[list[str], str]":
 
         # --- Boundary 2: strong phrase boundaries (C3.1) ---
         # A , ; : followed by whitespace is a natural pause; split there only
-        # once the pending chunk is long enough to stand on its own.
+        # once the pending chunk is long enough to stand on its own. The very
+        # first chunk of a response uses a lower threshold for faster
+        # first-audio latency.
+        phrase_min = _FIRST_CHUNK_SPLIT_MIN_CHARS if first_chunk else _PHRASE_SPLIT_MIN_CHARS
         pmatch = re.search(r'[,;:](?=\s)', buffer[search_from:])
         if pmatch:
             pend = search_from + pmatch.end()
             if pend < len(buffer):                      # lookahead hold, as above
-                if pend >= _PHRASE_SPLIT_MIN_CHARS:
+                if pend >= phrase_min:
                     chunk = buffer[:pend].strip()
                     if chunk:
                         sentences.append(chunk)
@@ -361,21 +448,6 @@ def _speak_offline_fallback(clean_text: str) -> None:
         print(f"[TTS Fallback Critical Error] Failed to speak with pyttsx3: {ex}")
 
 
-def _cleanup_temp_file(file_path: str) -> None:
-    """Delete a temporary audio file, retrying briefly on Windows file locks."""
-    if not file_path:
-        return
-    for _ in range(5):
-        try:
-            if os.path.exists(file_path):
-                os.remove(file_path)
-            return
-        except PermissionError:
-            time.sleep(0.04)
-        except Exception:
-            return
-
-
 def _retry_backoff_delay(attempt: int) -> float:
     """Compute the bounded exponential backoff delay for a given retry attempt."""
     delay = TTS_RETRY_BACKOFF_BASE * (2 ** max(0, attempt))
@@ -398,57 +470,63 @@ def _interruptible_sleep(seconds: float) -> bool:
     return not stop_audio
 
 
-def _synthesize_sentence(phrase: str, voice: str, out_path: str) -> bool:
+def _synthesize_sentence_bytes(phrase: str, voice: str) -> Optional[bytes]:
     """
-    Synthesize a single sentence to `out_path` with bounded retries and
-    exponential backoff. Returns True on success, False on terminal failure.
-    Temp file is cleaned up on failure. Honors stop_audio between attempts.
+    Synthesize a single sentence to an in-memory MP3 buffer (io.BytesIO-free:
+    raw bytes collected straight from edge_tts.Communicate.stream()) with
+    bounded retries and exponential backoff. No temp disk file is touched on
+    the synthesis critical path. Returns the MP3 bytes on success, None on
+    terminal failure. Honors stop_audio between attempts.
     """
     if stop_audio:
-        return False
+        return None
 
     last_error: Optional[Exception] = None
     for attempt in range(TTS_MAX_SYNTHESIS_ATTEMPTS):
         if stop_audio:
-            return False
+            return None
         try:
-            asyncio.run(edge_tts.Communicate(
-                phrase, voice, rate=config.TTS_RATE, pitch=config.TTS_PITCH
-            ).save(out_path))
-            # Guard against a service returning an empty/invalid file.
-            if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
-                return True
-            last_error = RuntimeError("synthesis produced empty audio file")
+            mp3_buffer = bytearray()
+
+            async def _collect_audio() -> None:
+                async for chunk in edge_tts.Communicate(
+                    phrase, voice, rate=config.TTS_RATE, pitch=config.TTS_PITCH
+                ).stream():
+                    if chunk["type"] == "audio":
+                        mp3_buffer.extend(chunk["data"])
+
+            asyncio.run(_collect_audio())
+            # Guard against a service returning empty/invalid audio.
+            if len(mp3_buffer) > 0:
+                return bytes(mp3_buffer)
+            last_error = RuntimeError("synthesis produced empty audio")
         except Exception as exc:
             last_error = exc
-            _cleanup_temp_file(out_path)
 
         if attempt < TTS_MAX_SYNTHESIS_ATTEMPTS - 1:
             delay = _retry_backoff_delay(attempt)
             print(f"[TTS Retry] Sentence attempt {attempt + 1} failed ({last_error}). Retrying in {delay:.2f}s...")
             if not _interruptible_sleep(delay):
-                _cleanup_temp_file(out_path)
-                return False
+                return None
 
     print(f"[TTS Error] Sentence synthesis failed after {TTS_MAX_SYNTHESIS_ATTEMPTS} attempts: {last_error}")
-    _cleanup_temp_file(out_path)
-    return False
+    return None
 
 
-def _play_audio_file(file_path: str, abort_event: Optional[threading.Event] = None) -> bool:
+def _play_audio_bytes(mp3_bytes: bytes, abort_event: Optional[threading.Event] = None) -> bool:
     """
-    PHASE 3.1 / PHASE 1: Play a single audio file chunk via pygame.
+    PHASE 3.1 / PHASE 1 (in-memory): Play a single MP3 chunk via pygame's
+    legacy music path, decoding from an io.BytesIO wrapper — no temp file.
 
-    Loads and plays back-to-back with no fixed delay (the previous chunk has
-    already fully finished before this is called, so SDL's load() cancelling the
-    prior track is harmless). Polls get_busy() at ~30 FPS and checks the global
-    stop_audio flag (plus an optional per-session abort event) for
-    instantaneous interruption. Returns True if the file completed naturally,
-    False if interrupted or it could not be played. Guarantees temp-file
-    cleanup and mixer resource release on every path.
+    Plays back-to-back with no fixed delay (the previous chunk has already
+    fully finished before this is called, so music.load() cancelling the
+    prior track is harmless). Polls get_busy() at ~30 FPS and checks the
+    global stop_audio flag (plus an optional per-session abort event) for
+    instantaneous interruption. Returns True if the chunk completed
+    naturally, False if interrupted or it could not be played.
     """
     global stop_audio
-    if not os.path.exists(file_path):
+    if not mp3_bytes:
         return False
 
     if stop_audio:
@@ -459,7 +537,7 @@ def _play_audio_file(file_path: str, abort_event: Optional[threading.Event] = No
         return stop_audio or (abort_event is not None and abort_event.is_set())
 
     try:
-        pygame.mixer.music.load(file_path)
+        pygame.mixer.music.load(io.BytesIO(mp3_bytes), "mp3")
         pygame.mixer.music.play()
 
         # PHASE 3.3: Interrupt check loop
@@ -476,8 +554,6 @@ def _play_audio_file(file_path: str, abort_event: Optional[threading.Event] = No
     except Exception as e:
         print(f"[Audio Playback Error] {e}")
         return False
-    finally:
-        _cleanup_temp_file(file_path)
 
 
 # ============================================================================
@@ -502,18 +578,18 @@ def _get_playback_channel() -> "pygame.mixer.Channel":
     return ch
 
 
-def _play_sound_file(file_path: str, abort_event: Optional[threading.Event] = None) -> bool:
+def _play_sound_bytes(mp3_bytes: bytes, abort_event: Optional[threading.Event] = None) -> bool:
     """
-    C3.2: Decode one MP3 chunk into a Sound and play it on the dedicated
+    C3.2 (in-memory): Decode one MP3 chunk into a Sound via
+    pygame.mixer.Sound(file=io.BytesIO(...)) and play it on the dedicated
     channel. Returns True if playback completed naturally, False if
-    interrupted or it could not be played. The Sound is decoded fully before
-    playback, so the temp file may be deleted right after this returns.
+    interrupted or it could not be played.
 
     The gate plays chunk[0] via this function and chunk[n>0] via
-    _queue_sound_file once the first is playing; both poll get_busy() so the
+    _queue_sound_bytes once the first is playing; both poll get_busy() so the
     ordering and interruption semantics match the legacy music path.
     """
-    if not os.path.exists(file_path):
+    if not mp3_bytes:
         return False
     if stop_audio:
         print("[TTS Interrupted] stop_audio=True detected before decoding audio. Aborting.")
@@ -524,10 +600,9 @@ def _play_sound_file(file_path: str, abort_event: Optional[threading.Event] = No
 
     sound = None
     try:
-        sound = pygame.mixer.Sound(file=file_path)
+        sound = pygame.mixer.Sound(file=io.BytesIO(mp3_bytes))
     except Exception as e:
         print(f"[Audio Decode Error] {e}")
-        _cleanup_temp_file(file_path)
         return False
 
     try:
@@ -546,20 +621,18 @@ def _play_sound_file(file_path: str, abort_event: Optional[threading.Event] = No
         return False
     finally:
         sound = None       # release decoded PCM promptly
-        _cleanup_temp_file(file_path)
 
 
-def _queue_sound_file(file_path: str, abort_event: Optional[threading.Event] = None) -> bool:
+def _queue_sound_bytes(mp3_bytes: bytes, abort_event: Optional[threading.Event] = None) -> bool:
     """
-    C3.2: Queue one decoded Sound as the NEXT chunk on the dedicated channel.
-    Must only be called while the channel is busy with the previous chunk.
-    Because queue() would silently overwrite a pending Sound, this waits —
-    interruptibly, without busy-spinning — until the queue slot is free.
-    Returns True when the Sound is queued (or played directly if the channel
-    went idle), False if interrupted/failed. Cleans up the temp file on every
-    exit path.
+    C3.2 (in-memory): Queue one decoded Sound as the NEXT chunk on the
+    dedicated channel. Must only be called while the channel is busy with the
+    previous chunk. Because queue() would silently overwrite a pending Sound,
+    this waits — interruptibly, without busy-spinning — until the queue slot
+    is free. Returns True when the Sound is queued (or played directly if the
+    channel went idle), False if interrupted/failed.
     """
-    if not os.path.exists(file_path):
+    if not mp3_bytes:
         return False
     if stop_audio:
         print("[TTS Interrupted] stop_audio=True detected before queueing. Aborting.")
@@ -570,10 +643,9 @@ def _queue_sound_file(file_path: str, abort_event: Optional[threading.Event] = N
 
     sound = None
     try:
-        sound = pygame.mixer.Sound(file=file_path)
+        sound = pygame.mixer.Sound(file=io.BytesIO(mp3_bytes))
     except Exception as e:
         print(f"[Audio Decode Error] {e}")
-        _cleanup_temp_file(file_path)
         return False
 
     try:
@@ -594,7 +666,6 @@ def _queue_sound_file(file_path: str, abort_event: Optional[threading.Event] = N
         return False
     finally:
         sound = None
-        _cleanup_temp_file(file_path)
 
 
 def _wait_channel_idle(abort_event: Optional[threading.Event] = None) -> bool:
@@ -685,10 +756,11 @@ def _run_speech_pipeline(
         # ordered: index -> bool success for finished-but-not-yet-played chunks.
         ordered: "OrderedDict[int, bool]" = OrderedDict()
         order_lock = threading.Lock()
-        # claim_lock guards the phrase counter and the temp-path list.
+        # claim_lock guards the phrase counter and the synthesized-audio store.
         claim_lock = threading.Lock()
         claim_state = {"count": 0}
-        chunk_paths: "list[str]" = []
+        # In-memory MP3 bytes per claimed sentence index (no temp files).
+        chunk_audio: "dict[int, bytes]" = {}
         # Set when the _STREAM_END sentinel has been pulled (stream finished).
         stream_closed = threading.Event()
         # Lazy SPEAKING transition: exactly once, at the first claimed phrase,
@@ -699,6 +771,37 @@ def _run_speech_pipeline(
         # first-chunk fallback) so workers stop claiming new sentences without
         # wasting further synthesis calls.
         turn_abort = threading.Event()
+
+        # ---- Delayed starter cue (Option B) ----
+        # If no response audio has started 600 ms into the turn, one cached
+        # JARVIS cue plays. cue_lock makes the "gate cancels vs timer fires"
+        # decision atomic, so chunk 0 can never talk over the cue.
+        cue_lock = threading.Lock()
+        cue_ctl = {"cancelled": False, "fired": False}
+        cue_done = threading.Event()
+        cue_done.set()
+        starter_timer: Optional[threading.Timer] = None
+        with _starter_lock:
+            cues_ready = bool(_starter_cues)
+        if cues_ready and _starter_cues_enabled():
+            cue_done.clear()
+
+            def _fire_cue() -> None:
+                with cue_lock:
+                    if cue_ctl["cancelled"] or _aborted() or turn_abort.is_set():
+                        cue_done.set()
+                        return
+                    cue_ctl["fired"] = True
+                try:
+                    _play_starter_cue(abort_event)
+                except Exception as e:
+                    print(f"[TTS Cue Error] {e}")
+                finally:
+                    cue_done.set()
+
+            starter_timer = threading.Timer(STARTER_CUE_DELAY, _fire_cue)
+            starter_timer.daemon = True
+            starter_timer.start()
 
         # ---- C3.3a: one-shot latency instrumentation (command-relative) ----
         # Static labels only; never logs phrase or response text. Dict-based
@@ -743,10 +846,6 @@ def _run_speech_pipeline(
                 with claim_lock:
                     index = claim_state["count"]
                     claim_state["count"] += 1
-                    # Unique temp file per sentence index so concurrent workers
-                    # never collide on the same path.
-                    path = os.path.join(tempfile.gettempdir(), f"leo_{run_id}_p{index}.mp3")
-                    chunk_paths.append(path)
                 _start_speaking_state()
                 _SYNTHESIS_SEMAPHORE.acquire()
                 try:
@@ -759,7 +858,11 @@ def _run_speech_pipeline(
                     if index == 0 and t_ref is not None and not _lat_state["synth_started"]:
                         _lat_state["synth_started"] = True
                         _lat("first synthesis started")
-                    ok = _synthesize_sentence(item, voice, path)
+                    audio_bytes = _synthesize_sentence_bytes(item, voice)
+                    ok = audio_bytes is not None
+                    if ok:
+                        with claim_lock:
+                            chunk_audio[index] = audio_bytes
                     if index == 0 and t_ref is not None and not _lat_state["synth_done"]:
                         _lat_state["synth_done"] = True
                         _lat("first synthesis completed" if ok else "first synthesis failed")
@@ -823,6 +926,13 @@ def _run_speech_pipeline(
                         if chunk_index == 0 and not first_chunk_handled:
                             first_chunk_handled = True
                             turn_abort.set()
+                            # First audio is coming from the fallback engine (or
+                            # not at all): a pending starter cue must not fire.
+                            with cue_lock:
+                                cue_ctl["cancelled"] = True
+                            if starter_timer is not None:
+                                starter_timer.cancel()
+                                starter_timer = None
                             if fallback_text is not None:
                                 # Legacy one-shot behavior: if the *first* chunk
                                 # fails to synthesize, fall back to the offline
@@ -843,7 +953,7 @@ def _run_speech_pipeline(
                         continue
                     first_chunk_handled = True
 
-                    chunk_path = chunk_paths[chunk_index]
+                    chunk_bytes = chunk_audio.pop(chunk_index, b"")
                     # C3.2 continuous playback: chunk 0 starts the dedicated
                     # channel; subsequent chunks are queued (gapless, SDL
                     # starts them at the exact end of the previous Sound).
@@ -852,21 +962,40 @@ def _run_speech_pipeline(
                     # playback. If queueing fails, fall back to the legacy
                     # load/play path for this chunk so audio still plays.
                     if chunk_index == 0:
+                        # Starter cue sync: atomically decide cancel-vs-wait.
+                        # If the timer has not fired yet, cancel it (fast
+                        # response -> no cue). If it already fired, wait for
+                        # the cue to finish so chunk 0 never overlaps it.
+                        with cue_lock:
+                            if not cue_ctl["fired"]:
+                                cue_ctl["cancelled"] = True
+                                if starter_timer is not None:
+                                    starter_timer.cancel()
+                                    starter_timer = None
+                            cue_was_fired = cue_ctl["fired"]
+                        if cue_was_fired:
+                            while not cue_done.is_set():
+                                if _aborted():
+                                    break
+                                cue_done.wait(0.02)
+                        if _aborted():
+                            reason = "interrupted"
+                            break
                         if t_ref is not None and not _lat_state["playback_started"]:
                             _lat_state["playback_started"] = True
                             _lat("first playback call (channel play)")
-                        if not _play_sound_file(chunk_path, abort_event):
+                        if not _play_sound_bytes(chunk_bytes, abort_event):
                             reason = "interrupted" if _aborted() else "failed"
                             break
                     else:
-                        if not _queue_sound_file(chunk_path, abort_event):
+                        if not _queue_sound_bytes(chunk_bytes, abort_event):
                             if _aborted():
                                 reason = "interrupted"
                                 break
                             # Queue attempt failed for a non-interrupt
                             # reason; fall back to legacy playback so the
                             # chunk is still heard.
-                            if not _play_audio_file(chunk_path, abort_event):
+                            if not _play_audio_bytes(chunk_bytes, abort_event):
                                 reason = "interrupted" if _aborted() else "failed"
                                 break
                     continue
@@ -902,12 +1031,19 @@ def _run_speech_pipeline(
 
         finally:
             # Signal workers to stop claiming new sentences, then guarantee they
-            # terminate and all temp files are reclaimed.
+            # terminate. Synthesized audio lives in memory only, so nothing to
+            # reclaim on disk.
             turn_abort.set()
+            # Never let a pending starter cue outlive its turn.
+            with cue_lock:
+                cue_ctl["cancelled"] = True
+            if starter_timer is not None:
+                starter_timer.cancel()
+                starter_timer = None
+            if not cue_done.is_set():
+                cue_done.wait(0.5)
             for w in workers:
                 w.join(timeout=TTS_WORKER_JOIN_TIMEOUT)
-            for p in chunk_paths:
-                _cleanup_temp_file(p)
             # Release mixer resources regardless of exit path. C3.2: also
             # stop the dedicated channel so no stale Sound leaks into the
             # next response turn.

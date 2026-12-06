@@ -321,6 +321,27 @@ def process_command():
     return jsonify({"response": execute_intent(user_text)})
 
 
+@app.route('/ptt_start', methods=['POST'])
+def ptt_start():
+    """F12 keydown from the focused HUD window -> start push-to-talk.
+
+    Complements the global keyboard/pynput hooks, which some Windows setups
+    swallow while the pywebview window has focus. handle_ptt_press() is
+    idempotent, so a double trigger (hook + focused window) is harmless.
+    """
+    from services.speech_service import handle_ptt_press
+    threading.Thread(target=handle_ptt_press, daemon=True).start()
+    return jsonify({"ok": True})
+
+
+@app.route('/ptt_stop', methods=['POST'])
+def ptt_stop():
+    """F12 keyup from the focused HUD window -> stop push-to-talk."""
+    from services.speech_service import handle_ptt_release
+    threading.Thread(target=handle_ptt_release, daemon=True).start()
+    return jsonify({"ok": True})
+
+
 @app.route('/stream_command', methods=['POST'])
 def stream_command():
     """Server-Sent Events (SSE) streaming endpoint for instantaneous, token-by-token replies."""
@@ -354,6 +375,10 @@ def stream_command():
         t_first_token: Optional[float] = None
         t_first_sentence: Optional[float] = None
         t_gen_done: Optional[float] = None
+        # True until the first chunk of THIS response has been handed to TTS;
+        # lets extract_complete_sentences() split chunk 0 on early clause
+        # boundaries (>= 24 chars) for faster first-audio latency.
+        first_chunk_pending = True
 
         def _lat_log(event: str, t0: float) -> None:
             print(f"[TTS Latency] {event}: +{(time.monotonic() - t0) * 1000:.0f}ms")
@@ -381,8 +406,11 @@ def stream_command():
 
                     # Accumulate and feed complete sentences as they arrive.
                     sentence_buffer += event["data"]
-                    new_sentences, sentence_buffer = extract_complete_sentences(sentence_buffer)
+                    new_sentences, sentence_buffer = extract_complete_sentences(
+                        sentence_buffer, first_chunk=first_chunk_pending
+                    )
                     for s in new_sentences:
+                        first_chunk_pending = False
                         _feed_sentence(s)
 
                 yield f"data: {json.dumps(event)}\n\n"

@@ -28,7 +28,7 @@ import config
 from services import server_service
 from services.hud_events import publish_hud_event
 from services.state_service import state_machine, AssistantState
-from services.audio_service import speak, set_audio_hud_hooks
+from services.audio_service import speak, set_audio_hud_hooks, prewarm_starter_cues
 from services.speech_service import (
     wake_word_listener,
     run_global_hotkeys_listener,
@@ -251,6 +251,10 @@ def main() -> None:
         print("[Voice] Wake-word listener DISABLED (Push-to-Talk only: hold F12).")
 
     threading.Thread(target=run_global_hotkeys_listener, daemon=True).start()
+
+    # Option B: pre-cache the short JARVIS acknowledgment cues in RAM
+    # (background thread; graceful no-op if offline or persona is neutral).
+    prewarm_starter_cues()
 
     # Ensure the PTT microphone stream is released on every exit path
     # (including the Tauri-shell early return below).

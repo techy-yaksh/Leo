@@ -15,6 +15,9 @@ import os
 import sys
 import time
 import types
+import queue
+import threading
+import contextlib
 import unittest
 from unittest import mock
 
@@ -25,8 +28,11 @@ from unittest import mock
 
 class _FakeStream:
     def __init__(self):
-        self.stopped = False
+        self.stopped = True
         self.closed = False
+
+    def start_stream(self):
+        self.stopped = False
 
     def read(self, n, exception_on_overflow=False):
         if self.closed:
@@ -78,8 +84,9 @@ class _FakeRecognizer:
         self.recorded.append(source)
         return b"fake-audio"
 
-    def recognize_google(self, audio):
+    def recognize_google(self, audio, language="en-IN"):
         self.google_calls += 1
+        self.google_language = language
         if self.raise_unknown:
             raise _UnknownValueError()
         return self.result
@@ -321,6 +328,10 @@ class VoiceV1Tests(unittest.TestCase):
             except Exception:
                 pass
         ss._ptt_watchdog = None
+        ss._continuous_stream = None
+        ss._continuous_reader_alive = False
+        ss._continuous_failed = False
+        ss._groq_stt_client = None
         _FakePyAudio.instances.clear()
         ss.ptt_pyaudio = _FakePyAudio()
         ss.recognizer = _FakeRecognizer()
@@ -330,11 +341,14 @@ class VoiceV1Tests(unittest.TestCase):
 
     def tearDown(self):
         try:
-            ss.stop_ptt(transcribe=False)
+            ss.shutdown_voice()
         except Exception:
             pass
+        time.sleep(0.06)          # let the ring reader observe the shutdown flag
         ss._voice_shutdown = False
         ss._ptt_watchdog = None
+        ss._continuous_stream = None
+        ss._continuous_reader_alive = False
 
     # ---- helpers ----
     def _press_with_usable_audio(self, seconds=1.0):
@@ -343,6 +357,46 @@ class VoiceV1Tests(unittest.TestCase):
         self.assertTrue(ss.is_ptt_recording)
         ss.ptt_audio_frames.extend([b"\x00\x00" * 1024] * 10)
         ss._ptt_started_at = time.time() - seconds
+
+    def _cue_env(self, synth_delay, timeline):
+        """Patch the TTS pipeline for deterministic starter-cue tests.
+
+        Synthesis returns b"CHUNK" (optionally after synth_delay seconds).
+        Playback is simulated: b"CUE" lasts 0.3 s (interruptible via
+        stop_audio), b"CHUNK" lasts 0.02 s; (data, start, end) is recorded.
+        """
+        def fake_synth(phrase, voice):
+            if synth_delay:
+                time.sleep(synth_delay)
+            return b"CHUNK"
+
+        def fake_play(data, abort_event=None):
+            start = time.monotonic()
+            if data == b"CUE":
+                deadline = start + 0.3
+                while time.monotonic() < deadline:
+                    if audio_service.stop_audio or (abort_event is not None and abort_event.is_set()):
+                        break
+                    time.sleep(0.01)
+            else:
+                time.sleep(0.02)
+            timeline.append((data, start, time.monotonic()))
+            return True
+
+        stack = contextlib.ExitStack()
+        for patcher in (
+            mock.patch.object(audio_service, "_starter_cues", {"One moment Sir.": b"CUE"}),
+            mock.patch.object(audio_service, "_starter_last_phrase", None),
+            mock.patch.object(audio_service, "_starter_cues_enabled", lambda: True),
+            mock.patch.object(audio_service, "ensure_audio_driver", lambda: True),
+            mock.patch.object(audio_service, "_synthesize_sentence_bytes", side_effect=fake_synth),
+            mock.patch.object(audio_service, "_play_sound_bytes", side_effect=fake_play),
+            mock.patch.object(audio_service, "_queue_sound_bytes", lambda data, ev=None: True),
+            mock.patch.object(audio_service, "_wait_channel_idle", lambda ev=None: True),
+        ):
+            stack.enter_context(patcher)
+        self.addCleanup(audio_service.reset_stop_audio)
+        return stack
 
     def _run_main(self, wake_enabled):
         import main as main_mod
@@ -565,6 +619,205 @@ class VoiceV1Tests(unittest.TestCase):
         ss.handle_ptt_press()
         self.assertFalse(ss.is_ptt_recording)
         self.assertEqual(len(ss.ptt_pyaudio.opened), 0)
+
+    # ==========================================================================
+    # F1/F2/F3: warm mic, Groq Whisper STT, PROCESSING->IDLE race guard
+    # ==========================================================================
+    def test_13c_ring_buffer_capture_zero_cycling(self):
+        """F1: with the continuous ring stream running, F12 capture needs NO
+        PyAudio.open() and NO stop/start cycling; frames land in the buffer."""
+        ss._continuous_stream = _FakeStream()
+        reader = threading.Thread(target=ss._ring_reader_loop, daemon=True)
+        reader.start()
+        self.assertTrue(_wait_for(lambda: ss._continuous_reader_alive))
+        ss.handle_ptt_press()
+        self.assertTrue(ss.is_ptt_recording)
+        self.assertIsNone(ss.ptt_stream)             # ring mode, no per-press stream
+        self.assertEqual(len(ss.ptt_pyaudio.opened), 0)
+        self.assertTrue(_wait_for(lambda: len(ss.ptt_audio_frames) >= 3, timeout=1.0))
+        ss._ptt_started_at = time.time() - 1.0
+        ss.handle_ptt_release()
+        self.assertIsNotNone(ss._continuous_stream)  # stream kept running
+        self.assertFalse(ss._continuous_stream.closed)
+        self.assertFalse(ss.is_ptt_recording)
+
+    def test_13d_shutdown_closes_continuous_stream(self):
+        """F1: shutdown must stop and close the always-on ring stream."""
+        stream = _FakeStream()
+        ss._continuous_stream = stream
+        ss._continuous_reader_alive = True
+        ss.shutdown_voice()
+        self.assertIsNone(ss._continuous_stream)
+        self.assertTrue(stream.closed)
+
+    def test_13e_no_speech_race_guard_skips_idle(self):
+        """F3: an in-flight PROCESSING outcome must NOT clobber a new F12
+        session back to IDLE (the guard inside _ptt_no_speech_feedback)."""
+        ss.handle_ptt_press()
+        self.assertTrue(ss.is_ptt_recording)
+        ss._ptt_no_speech_feedback("ptt_empty_command")
+        self.assertEqual(state_machine.current_state, AssistantState.LISTENING)
+        # Without an active new session (normal PROCESSING state) the same
+        # outcome returns to IDLE as before.
+        ss.is_ptt_recording = False
+        state_machine.transition_to(AssistantState.PROCESSING, "test_processing")
+        ss._ptt_no_speech_feedback("ptt_empty_command")
+        self.assertEqual(state_machine.current_state, AssistantState.IDLE)
+
+    def test_14_groq_whisper_primary_stt(self):
+        """F2: with a Groq client configured, transcription goes through the
+        Groq endpoint (correct model/language/format) and Google is skipped."""
+        received = []
+        captured_kwargs = {}
+
+        class _FakeTranscriptions:
+            def create(self, **kwargs):
+                captured_kwargs.update(kwargs)
+                return "Hello There"
+
+        class _FakeAudio:
+            transcriptions = _FakeTranscriptions()
+
+        class _FakeGroqClient:
+            audio = _FakeAudio()
+
+            def with_options(self, **kwargs):
+                captured_kwargs.update(kwargs)
+                return self
+
+        ss._groq_stt_client = _FakeGroqClient()
+        ss._command_callback = received.append
+        self._press_with_usable_audio()
+        ss.handle_ptt_release()
+        self.assertTrue(_wait_for(lambda: received == ["hello there"]))
+        self.assertEqual(ss.recognizer.google_calls, 0)
+        self.assertEqual(captured_kwargs.get("model"), config.STT_MODEL)
+        self.assertEqual(captured_kwargs.get("language"), config.STT_LANGUAGE)
+        self.assertEqual(captured_kwargs.get("response_format"), "text")
+
+    def test_14b_groq_failure_falls_back_to_google(self):
+        """F2: a Groq endpoint error/timeout must transparently fall back to
+        recognizer.recognize_google(language='en-IN')."""
+        received = []
+
+        class _FakeTranscriptions:
+            def create(self, **kwargs):
+                raise RuntimeError("simulated groq outage")
+
+        class _FakeAudio:
+            transcriptions = _FakeTranscriptions()
+
+        class _FakeGroqClient:
+            audio = _FakeAudio()
+
+            def with_options(self, **kwargs):
+                return self
+
+        ss._groq_stt_client = _FakeGroqClient()
+        ss._command_callback = received.append
+        self._press_with_usable_audio()
+        ss.handle_ptt_release()
+        self.assertTrue(_wait_for(lambda: received == ["open notepad"]))
+        self.assertEqual(ss.recognizer.google_calls, 1)
+
+    def test_14c_empty_speech_publishes_notice_event(self):
+        """F3: unintelligible/empty speech publishes a lightweight HUD notice
+        (no silent drop, no TTS round-trip)."""
+        sub = hud_events.register_subscriber()
+        try:
+            ss.recognizer.result = ""
+            self._press_with_usable_audio()
+            ss.handle_ptt_release()
+            self.assertTrue(_wait_for(lambda: not sub.empty()))
+            notices = []
+            while not sub.empty():
+                evt = sub.get_nowait()
+                if evt["type"] == "notice":
+                    notices.append(evt["data"]["message"])
+            self.assertTrue(notices)
+        finally:
+            hud_events.unregister_subscriber(sub)
+
+    def test_14d_first_chunk_split_lower_threshold(self):
+        """TTS latency: the FIRST chunk of a response may split on a clause
+        boundary (,;:) once it reaches 24 chars; later chunks still require
+        the 40-char phrase threshold."""
+        buf = "Absolutely right away then, I will open the notepad application for you."
+        first, remainder = audio_service.extract_complete_sentences(buf, first_chunk=True)
+        self.assertEqual(first, ["Absolutely right away then,"])
+        self.assertTrue(remainder.startswith("I will"))
+        later, remainder2 = audio_service.extract_complete_sentences(buf, first_chunk=False)
+        self.assertEqual(later, [])                       # 27 chars < 40: held
+        self.assertEqual(remainder2, buf)
+
+        buf2 = "I will open the notepad application for you right now, and then check the weather for you."
+        chunks, _ = audio_service.extract_complete_sentences(buf2, first_chunk=False)
+        self.assertEqual(chunks, ["I will open the notepad application for you right now,"])
+
+    # ==========================================================================
+    # Sir prosody + delayed starter cues
+    # ==========================================================================
+    def test_14e_sir_comma_smoothing(self):
+        """Pre-vocative commas before 'Sir' are dropped for in-stride speech."""
+        self.assertEqual(
+            audio_service.clean_tts_text("All systems nominal, Sir."),
+            "All systems nominal Sir.",
+        )
+        self.assertEqual(
+            audio_service.clean_tts_text("Right away, sir - opening VS Code."),
+            "Right away sir - opening VS Code.",
+        )
+
+    def test_14f_butler_prompt_compact_no_trailing_sir(self):
+        """The butler prompt must forbid trailing ', Sir.' and stay compact."""
+        from services.agent_service import get_system_prompt
+        from services.vision_service import _vision_persona_prefix
+        prompt = get_system_prompt("butler")
+        self.assertIn("NEVER append", prompt)
+        self.assertIn('", Sir."', prompt)
+        self.assertLess(len(prompt) / 4.2, 210)     # ~<210 tokens (len/4.2 estimate)
+        vision = _vision_persona_prefix()
+        self.assertIn("never as a trailing", vision)
+
+    def test_15a_starter_cue_skipped_on_fast_response(self):
+        """Chunk 0 within 600 ms -> timer cancelled, no cue plays."""
+        timeline = []
+        with self._cue_env(synth_delay=0.05, timeline=timeline):
+            audio_service._execute_speech_worker("Hello there.", config.TTS_VOICE)
+        self.assertFalse([t for t in timeline if t[0] == b"CUE"])
+        self.assertTrue([t for t in timeline if t[0] == b"CHUNK"])
+
+    def test_15b_starter_cue_plays_once_then_chunk0_no_overlap(self):
+        """Chunk 0 after 600 ms -> exactly one cue; chunk 0 waits for it."""
+        timeline = []
+        with self._cue_env(synth_delay=0.9, timeline=timeline):
+            audio_service._execute_speech_worker("Hello there.", config.TTS_VOICE)
+        cues = [t for t in timeline if t[0] == b"CUE"]
+        chunks = [t for t in timeline if t[0] == b"CHUNK"]
+        self.assertEqual(len(cues), 1)
+        self.assertTrue(chunks)
+        # Cue fully finished (end) before chunk 0 started (zero overlap).
+        self.assertLessEqual(cues[0][2], chunks[0][1] + 0.02)
+
+    def test_15c_starter_cue_aborted_by_f12(self):
+        """request_stop_audio() during the cue aborts cue + chunk 0."""
+        timeline = []
+        result = {}
+        phrase_queue: "queue.Queue" = queue.Queue()
+        phrase_queue.put("Hello there.")
+        phrase_queue.put(audio_service._STREAM_END)
+        with self._cue_env(synth_delay=0.9, timeline=timeline):
+            worker = threading.Thread(
+                target=lambda: result.update(reason=audio_service._run_speech_pipeline(
+                    phrase_queue, "t", config.TTS_VOICE, None, None, 1, None)),
+                daemon=True,
+            )
+            worker.start()
+            time.sleep(0.7)                      # cue is now playing
+            audio_service.request_stop_audio()
+            worker.join(timeout=8)
+        self.assertEqual(result.get("reason"), "interrupted")
+        self.assertFalse([t for t in timeline if t[0] == b"CHUNK"])
 
     # ==========================================================================
     # Preserved pipelines

@@ -50,10 +50,16 @@ FRONTEND_TEMPLATE: str = "leo_frontend.html"
 # AUDIO & NEURAL TTS CONFIGURATION
 # ==============================================================================
 TTS_VOICE: str = os.getenv("TTS_VOICE", "en-GB-RyanNeural").strip()
-TTS_RATE: str = os.getenv("TTS_RATE", "-3%").strip()
-TTS_PITCH: str = os.getenv("TTS_PITCH", "-2Hz").strip()
+TTS_RATE: str = os.getenv("TTS_RATE", "+10%").strip()
+TTS_PITCH: str = os.getenv("TTS_PITCH", "-3Hz").strip()
 SPEECH_ENERGY_THRESHOLD: int = int(os.getenv("SPEECH_ENERGY_THRESHOLD", "150"))
 SPEECH_DYNAMIC_ENERGY: bool = os.getenv("SPEECH_DYNAMIC_ENERGY", "False").lower() in ("true", "1", "yes")
+
+# ==============================================================================
+# SPEECH-TO-TEXT CONFIGURATION (Groq Whisper primary, Google web fallback)
+# ==============================================================================
+STT_MODEL: str = os.getenv("STT_MODEL", "whisper-large-v3-turbo").strip()
+STT_LANGUAGE: str = os.getenv("STT_LANGUAGE", "en").strip()
 
 # ==============================================================================
 # PERSONA CONFIGURATION

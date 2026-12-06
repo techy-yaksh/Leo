@@ -11,12 +11,11 @@ Implements:
 - Thread-safe state transitions and offline wake-word monitoring.
 """
 
-import os
+import io
+import re
 import sys
-import uuid
 import wave
 import time
-import tempfile
 import threading
 from typing import Callable, Optional
 
@@ -36,6 +35,60 @@ from services.audio_service import request_stop_audio
 recognizer = sr.Recognizer()
 recognizer.energy_threshold = config.SPEECH_ENERGY_THRESHOLD
 recognizer.dynamic_energy_threshold = config.SPEECH_DYNAMIC_ENERGY
+
+# F5 guard: the module-level recognizer is shared by the PTT transcription
+# path and (if ever enabled) the wake-word listener; serialize access so the
+# two can never interleave Recognizer internals.
+_recognizer_lock = threading.Lock()
+
+# STT engine: Groq Whisper primary (whisper-large-v3-turbo), Google web API
+# fallback. The client is created once at import; tests/overrides may set
+# speech_service._groq_stt_client = None to force the Google fallback path.
+_groq_stt_client = None
+if getattr(config, "GROQ_API_KEY", ""):
+    try:
+        from groq import Groq
+        _groq_stt_client = Groq(api_key=config.GROQ_API_KEY)
+        print(f"[STT] Groq Whisper STT active (model: {config.STT_MODEL}).")
+    except Exception as e:
+        print(f"[STT] Groq client unavailable ({e}); Google web STT will be used.")
+
+# Per-request network timeout (seconds) for Groq transcription; on timeout or
+# any error we fall back to recognizer.recognize_google().
+STT_TIMEOUT_SECONDS = 8.0
+
+# Whisper/Google occasionally transcribe pure silence as punctuation (".",
+# "...", "?!") — treat anything without a letter or digit as empty speech.
+_STT_NO_WORDS_RE = re.compile(r"^[\W_]*$")
+
+
+def _normalize_stt_text(text: str) -> str:
+    """Strip whitespace and collapse punctuation-only transcripts to ''."""
+    cleaned = (text or "").strip()
+    if not cleaned or _STT_NO_WORDS_RE.match(cleaned):
+        return ""
+    return cleaned
+
+
+def _transcribe_with_groq(wav_buffer: io.BytesIO) -> str:
+    """Transcribe a 16 kHz mono WAV buffer via the Groq Whisper endpoint.
+
+    Raises on any failure (unconfigured client, timeout, API error) so the
+    caller can fall back to recognizer.recognize_google().
+    """
+    client = _groq_stt_client
+    if client is None:
+        raise RuntimeError("Groq STT client not configured")
+    wav_buffer.seek(0)
+    result = client.with_options(timeout=STT_TIMEOUT_SECONDS).audio.transcriptions.create(
+        model=config.STT_MODEL,
+        file=("ptt.wav", wav_buffer.read(), "audio/wav"),
+        language=config.STT_LANGUAGE,
+        temperature=0.0,
+        response_format="text",
+    )
+    text = result if isinstance(result, str) else getattr(result, "text", "")
+    return (text or "").strip()
 
 # PTT Audio State
 is_ptt_recording: bool = False
@@ -64,6 +117,113 @@ PTT_MAX_RECORD_SECONDS = 60.0
 
 # Minimum number of 1024-frame chunks that represent a usable recording.
 _PTT_MIN_CHUNKS = max(1, int(PTT_MIN_RECORD_SECONDS * PTT_SAMPLE_RATE / PTT_CHUNK_FRAMES))
+
+# ============================================================================
+# STAGE F1: CONTINUOUS RING-BUFFER MICROPHONE
+# ============================================================================
+# One input stream is opened RUNNING at startup and a daemon reader thread
+# drains it continuously. An F12 press only flips is_ptt_recording: the reader
+# copies frames into ptt_audio_frames while it is True. There is NO
+# stop_stream()/start_stream() cycling on the OS handle — cycling a recycled
+# handle can stall or yield silence on Windows MME/WASAPI devices (Intel SST).
+# If the continuous stream cannot be opened, start_ptt() falls back to the
+# legacy per-press open()/close() path.
+_continuous_stream = None
+_continuous_reader_alive = False
+_continuous_failed = False
+_CONTINUOUS_REOPEN_DELAY = 1.0
+
+
+def _open_continuous_stream() -> bool:
+    """Open the always-on input stream (idempotent). Returns success."""
+    global _continuous_stream, _continuous_failed
+    if _voice_shutdown:
+        return False
+    if _continuous_stream is not None:
+        return True
+    try:
+        _continuous_stream = ptt_pyaudio.open(
+            format=pyaudio.paInt16,
+            channels=1,
+            rate=PTT_SAMPLE_RATE,
+            input=True,
+            frames_per_buffer=PTT_CHUNK_FRAMES,
+            start=True,
+        )
+        _continuous_failed = False
+        print("[PTT] Continuous mic stream open (ring buffer active; zero-latency PTT).")
+        return True
+    except Exception as e:
+        _continuous_failed = True
+        print(f"[PTT] Continuous mic open failed ({e}); F12 will open on demand.")
+        return False
+
+
+def _ring_reader_loop() -> None:
+    """Drain the continuous stream, copying frames while PTT is recording."""
+    global _continuous_stream, _continuous_reader_alive
+    _continuous_reader_alive = True
+    print("[PTT] Ring-buffer mic reader started.")
+    while not _voice_shutdown:
+        stream = _continuous_stream
+        if stream is None:
+            time.sleep(0.05)
+            continue
+        try:
+            data = stream.read(PTT_CHUNK_FRAMES, exception_on_overflow=False)
+        except Exception as e:
+            print(f"[PTT] Ring reader read error ({e}); reopening mic stream...")
+            with _ptt_lock:
+                _continuous_stream = None
+            try:
+                stream.close()
+            except Exception:
+                pass
+            if not _voice_shutdown:
+                time.sleep(_CONTINUOUS_REOPEN_DELAY)
+                _open_continuous_stream()
+            continue
+        if is_ptt_recording and ptt_stream is None:
+            ptt_audio_frames.append(data)
+    _continuous_reader_alive = False
+
+
+def _start_continuous_stream() -> None:
+    """Open the continuous stream and spawn its reader (startup; idempotent)."""
+    global _continuous_reader_alive
+    if _voice_shutdown or _continuous_reader_alive:
+        return
+    _open_continuous_stream()
+    threading.Thread(target=_ring_reader_loop, name="leo-ptt-ring", daemon=True).start()
+
+
+def _close_continuous_stream() -> None:
+    """Stop and close the continuous stream (application shutdown)."""
+    global _continuous_stream
+    with _ptt_lock:
+        stream = _continuous_stream
+        _continuous_stream = None
+    if stream is not None:
+        try:
+            stream.stop_stream()
+        except Exception:
+            pass
+        try:
+            stream.close()
+        except Exception:
+            pass
+        print("[PTT] Continuous mic stream closed.")
+
+
+def _open_fresh_stream():
+    """Legacy fallback: open a started input stream for one PTT session."""
+    return ptt_pyaudio.open(
+        format=pyaudio.paInt16,
+        channels=1,
+        rate=PTT_SAMPLE_RATE,
+        input=True,
+        frames_per_buffer=PTT_CHUNK_FRAMES,
+    )
 
 # Intent dispatch callback, UI toggle callback, and window reference
 _command_callback: Optional[Callable[[str], str]] = None
@@ -115,47 +275,51 @@ def start_ptt() -> bool:
         except Exception:
             pass
 
-    try:
-        stream = ptt_pyaudio.open(
-            format=pyaudio.paInt16,
-            channels=1,
-            rate=PTT_SAMPLE_RATE,
-            input=True,
-            frames_per_buffer=PTT_CHUNK_FRAMES
-        )
-    except Exception as e:
-        print(f"[PTT Error]: Could not open mic: {e}")
-        with _ptt_lock:
-            is_ptt_recording = False
-            _ptt_started_at = None
-        state_machine.transition_to(AssistantState.IDLE, "ptt_mic_open_error")
-        return False
+    # Ring mode: the always-on stream is already running, so capture starts
+    # the instant is_ptt_recording is set (no stream cycling at all).
+    ring_active = _continuous_stream is not None and _continuous_reader_alive
+    stream = None
+    if not ring_active:
+        try:
+            stream = _open_fresh_stream()
+        except Exception as e:
+            print(f"[PTT Error]: Could not open mic: {e}")
+            with _ptt_lock:
+                is_ptt_recording = False
+                _ptt_started_at = None
+            state_machine.transition_to(AssistantState.IDLE, "ptt_mic_open_error")
+            return False
 
     with _ptt_lock:
         # The release handler may have run while the stream was opening; honour
         # it by closing immediately instead of leaving a stale session open.
         if not is_ptt_recording:
-            try:
-                stream.stop_stream()
-                stream.close()
-            except Exception:
-                pass
+            if stream is not None:
+                try:
+                    stream.stop_stream()
+                    stream.close()
+                except Exception:
+                    pass
             return False
         ptt_stream = stream
 
-    print("\n🎙️ MIC OPEN - Listening (Push-to-Talk)...")
+    if ring_active:
+        print("[PTT] F12 pressed -> recording started (ring buffer).")
+    else:
+        print("[PTT] F12 pressed -> recording started (fresh stream).")
 
-    def record_loop() -> None:
-        while is_ptt_recording and ptt_stream:
-            try:
-                data = ptt_stream.read(PTT_CHUNK_FRAMES, exception_on_overflow=False)
-            except Exception:
-                break
-            if not is_ptt_recording:
-                break
-            ptt_audio_frames.append(data)
+        def record_loop() -> None:
+            while is_ptt_recording and ptt_stream:
+                try:
+                    data = ptt_stream.read(PTT_CHUNK_FRAMES, exception_on_overflow=False)
+                except Exception as e:
+                    print(f"[PTT] Record loop read error: {e}")
+                    break
+                if not is_ptt_recording:
+                    break
+                ptt_audio_frames.append(data)
 
-    threading.Thread(target=record_loop, name="leo-ptt-record", daemon=True).start()
+        threading.Thread(target=record_loop, name="leo-ptt-record", daemon=True).start()
 
     # Watchdog: if the key-up event is ever lost, force-stop the mic.
     watchdog = threading.Timer(PTT_MAX_RECORD_SECONDS, _ptt_watchdog_fire)
@@ -170,6 +334,27 @@ def _ptt_watchdog_fire() -> None:
     """Force-stop a recording that outlived the safety cap (lost key-up)."""
     print(f"[PTT Watchdog] Recording exceeded {PTT_MAX_RECORD_SECONDS:.0f}s; force-stopping mic.")
     stop_ptt(transcribe=False, reason="ptt_watchdog_timeout")
+
+
+def _ptt_no_speech_feedback(reason: str) -> None:
+    """F3: Surface a lightweight HUD notice when a PTT capture produced no
+    usable speech, then return to IDLE — UNLESS a new F12 hold has already
+    started (the PROCESSING->IDLE race guard: never clobber an active
+    LISTENING session). No TTS round-trip; the notice is non-blocking."""
+    print(f"[PTT] No usable speech ({reason}); notifying user via HUD.")
+    try:
+        from services.hud_events import publish_hud_event
+        publish_hud_event("notice", {
+            "message": "No speech captured — hold F12, speak, then release."
+        })
+    except Exception:
+        pass
+    with _ptt_lock:
+        new_session_active = is_ptt_recording
+    if new_session_active or state_machine.current_state == AssistantState.LISTENING:
+        print(f"[PTT] Skipping IDLE transition ({reason}): new F12 session already active.")
+        return
+    state_machine.transition_to(AssistantState.IDLE, reason)
 
 
 def stop_ptt(transcribe: bool = True, reason: str = "ptt_transcribing") -> None:
@@ -197,17 +382,24 @@ def stop_ptt(transcribe: bool = True, reason: str = "ptt_transcribing") -> None:
         watchdog.cancel()
 
     duration = (time.time() - started_at) if started_at else 0.0
-    print("🔴 MIC CLOSED - Processing speech...")
 
     if stream is not None:
+        # Legacy fallback path only: the per-press stream is closed here.
+        # In ring mode ptt_stream is None and the continuous stream keeps
+        # running untouched (no stop_stream/start_stream cycling).
         try:
             stream.stop_stream()
+        except Exception:
+            pass
+        try:
             stream.close()
         except Exception:
             pass
 
     frames = list(ptt_audio_frames)
     ptt_audio_frames = []
+    mode = "ring" if stream is None else "fresh"
+    print(f"[PTT] F12 released -> captured {duration:.2f}s / {len(frames)} frames ({mode} stream).")
 
     if not transcribe:
         state_machine.transition_to(AssistantState.IDLE, reason)
@@ -221,44 +413,61 @@ def stop_ptt(transcribe: bool = True, reason: str = "ptt_transcribing") -> None:
 
     state_machine.transition_to(AssistantState.PROCESSING, reason)
 
-    # 1. Save raw audio to temporary WAV file
-    temp_wav = os.path.join(tempfile.gettempdir(), f"leo_ptt_{uuid.uuid4().hex[:6]}.wav")
+    # 1. Encode raw PCM frames into an in-memory 16 kHz mono WAV buffer
+    #    (F2: no temp disk file on the transcription critical path).
+    wav_buffer = io.BytesIO()
     try:
-        wf = wave.open(temp_wav, 'wb')
+        wf = wave.open(wav_buffer, 'wb')
         wf.setnchannels(1)
         wf.setsampwidth(ptt_pyaudio.get_sample_size(pyaudio.paInt16))
         wf.setframerate(PTT_SAMPLE_RATE)
         wf.writeframes(b''.join(frames))
         wf.close()
-
-        # 2. Transcribe asynchronously in background thread to prevent UI lockup
-        def process_audio() -> None:
-            try:
-                with sr.AudioFile(temp_wav) as source:
-                    audio_data = recognizer.record(source)
-                    command = recognizer.recognize_google(audio_data).lower()
-                    print(f"[PTT Recognized]: {command}")
-                    if command and _command_callback:
-                        _command_callback(command)
-                    else:
-                        state_machine.transition_to(AssistantState.IDLE, "ptt_empty_command")
-            except sr.UnknownValueError:
-                print("[PTT] Could not understand audio")
-                state_machine.transition_to(AssistantState.IDLE, "ptt_unknown_speech")
-            except Exception as e:
-                print(f"[PTT Transcribe Error]: {e}")
-                state_machine.transition_to(AssistantState.IDLE, "ptt_transcribe_error")
-            finally:
-                try:
-                    if os.path.exists(temp_wav):
-                        os.remove(temp_wav)
-                except Exception:
-                    pass
-
-        threading.Thread(target=process_audio, name="leo-ptt-transcribe", daemon=True).start()
     except Exception as e:
         print(f"[PTT Save Error]: {e}")
-        state_machine.transition_to(AssistantState.IDLE, "ptt_wav_save_error")
+        _ptt_no_speech_feedback("ptt_wav_save_error")
+        return
+
+    # 2. Transcribe asynchronously in a background thread to prevent UI lockup
+    def process_audio() -> None:
+        try:
+            command = ""
+            if _groq_stt_client is not None:
+                try:
+                    command = _normalize_stt_text(_transcribe_with_groq(wav_buffer)).lower()
+                    if command:
+                        print(f"[PTT Recognized (Groq {config.STT_MODEL})]: {command}")
+                except Exception as e:
+                    print(f"[STT] Groq transcription failed ({e}); falling back to Google web STT.")
+            if not command:
+                wav_buffer.seek(0)
+                with sr.AudioFile(wav_buffer) as source:
+                    audio_data = recognizer.record(source)
+                with _recognizer_lock:
+                    command = _normalize_stt_text(
+                        recognizer.recognize_google(audio_data, language="en-IN")
+                    ).lower()
+                if command:
+                    print(f"[PTT Recognized (Google)]: {command}")
+
+            if command and _command_callback:
+                _command_callback(command)
+            elif not command:
+                _ptt_no_speech_feedback("ptt_empty_command")
+            else:
+                # Transcript is valid but no handler is registered (bare
+                # harness / early boot): never leave the machine stuck in
+                # PROCESSING.
+                print(f"[PTT] Recognized {command!r} but no command callback is registered.")
+                state_machine.transition_to(AssistantState.IDLE, "ptt_no_command_callback")
+        except sr.UnknownValueError:
+            print("[PTT] Could not understand audio")
+            _ptt_no_speech_feedback("ptt_unknown_speech")
+        except Exception as e:
+            print(f"[PTT Transcribe Error]: {e}")
+            _ptt_no_speech_feedback("ptt_transcribe_error")
+
+    threading.Thread(target=process_audio, name="leo-ptt-transcribe", daemon=True).start()
 
 
 def shutdown_voice() -> None:
@@ -275,6 +484,8 @@ def shutdown_voice() -> None:
         stop_ptt(transcribe=False, reason="ptt_shutdown")
     except Exception:
         pass
+    # F1: the continuous ring-buffer stream must be closed on shutdown.
+    _close_continuous_stream()
 
 
 # ============================================================================
@@ -353,6 +564,10 @@ def run_global_hotkeys_listener() -> None:
     """
     time.sleep(1.0)
     print("[Global Hotkeys] Initializing 'keyboard' module listeners for F8 and F12...")
+
+    # F1: start the always-on stream + ring reader so an F12 press captures
+    # with zero startup delay. Failure is non-fatal: on-demand open remains.
+    _start_continuous_stream()
 
     try:
         # Register F8 for UI toggle
@@ -439,13 +654,14 @@ def wake_word_listener(speak_func: Optional[Callable[..., None]] = None) -> None
                     consecutive_silence_count = 0
                     while True:
                         state_machine.transition_to(AssistantState.LISTENING, "awaiting_speech_phrase")
-                        with sr.Microphone() as source:
-                            recognizer.adjust_for_ambient_noise(source, duration=0.3)
-                            try:
-                                recorded_audio = recognizer.listen(source, timeout=5, phrase_time_limit=10)
-                                command = recognizer.recognize_google(recorded_audio).lower()
-                            except Exception:
-                                command = ""
+                        with _recognizer_lock:
+                            with sr.Microphone() as source:
+                                recognizer.adjust_for_ambient_noise(source, duration=0.3)
+                                try:
+                                    recorded_audio = recognizer.listen(source, timeout=5, phrase_time_limit=10)
+                                    command = recognizer.recognize_google(recorded_audio).lower()
+                                except Exception:
+                                    command = ""
 
                         if command:
                             consecutive_silence_count = 0
