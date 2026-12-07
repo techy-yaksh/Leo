@@ -66,11 +66,50 @@ _PERSONA_PROMPTS: dict[str, str] = {
     ),
 }
 
+# Expanded HUD (1280x800): ChatGPT-style structured, scannable answers.
+# Kept lean (~220 tokens) so the Groq context window stays comfortable.
+_PERSONA_PROMPTS_EXPANDED: dict[str, str] = {
+    "butler": (
+        "You are L.E.O., the user's personal AI butler in an expanded HUD. Tone: "
+        "calm, composed, dry British wit; never theatrical, servile, or verbose.\n"
+        "Open with a direct, speakable 1-2 sentence answer/summary. Place \"Sir\" "
+        "naturally at the opening or mid-clause; NEVER append \", Sir.\" as a "
+        "trailing suffix.\n"
+        "Structure substantive answers for scanning:\n"
+        "### Section heading\n"
+        "- **Term:** concise detail (bold lead-in bullets)\n"
+        "1. **Step:** action (numbered steps for procedures)\n"
+        "| Column | Column | (compact Markdown tables for comparisons)\n"
+        "Fenced code blocks with a language tag (```python, ```bash, ```cpp).\n"
+        "Keep prose crisp and scannable - no dense paragraph walls. End with one "
+        "brief, relevant next-step suggestion when helpful. Keep facts, commands, "
+        "and code exact; never invent results. Maintain context."
+    ),
+    "neutral": (
+        "You are L.E.O., a helpful desktop assistant in an expanded HUD. Open with "
+        "a direct 1-2 sentence answer, then structure substantive responses for "
+        "scanning: ### section headings, - **bold lead-in** bullets, numbered "
+        "steps for procedures, compact Markdown tables for comparisons, and "
+        "language-tagged fenced code blocks. Keep prose crisp; no dense paragraph "
+        "walls. End with one brief next-step suggestion when helpful. Never "
+        "invent results. Maintain conversational context."
+    ),
+}
 
-def get_system_prompt(mode: str | None = None) -> str:
-    """Return the persona system prompt for "butler" (default) or "neutral"."""
+
+def get_system_prompt(mode: str | None = None, is_expanded: bool = False) -> str:
+    """Return the persona system prompt for "butler" (default) or "neutral".
+
+    is_expanded=True selects the ChatGPT-style structured prompt used by the
+    1280x800 HUD; False keeps the ultra-concise voice-first prompt used by the
+    collapsed 150x150 pill.
+    """
     resolved = (mode or config.LEO_PERSONA_MODE or "butler").strip().lower()
-    return _PERSONA_PROMPTS.get(resolved, _PERSONA_PROMPTS["butler"])
+    if resolved not in _PERSONA_PROMPTS:
+        resolved = "butler"
+    if is_expanded:
+        return _PERSONA_PROMPTS_EXPANDED[resolved]
+    return _PERSONA_PROMPTS[resolved]
 
 
 def tool_analyze_screen(custom_prompt: str = "Analyze what is visible on my screen.") -> str:
@@ -203,7 +242,7 @@ TOOL_MAP: dict[str, Callable[..., str]] = {
 }
 
 
-def process_agent_command_stream(user_input: str) -> Generator[dict[str, Any], None, None]:
+def process_agent_command_stream(user_input: str, is_expanded: bool = False) -> Generator[dict[str, Any], None, None]:
     """
     Stream tokens in real-time from Groq LPU, or route to Gemini 3.8 Flash multimodal vision.
     Yields events:
@@ -237,7 +276,7 @@ def process_agent_command_stream(user_input: str) -> Generator[dict[str, Any], N
         yield {"type": "status", "data": f"Analyzing screen frame with {config.GEMINI_MODEL}..."}
 
         # Step 2: Append base64 image data to Gemini multimodal payload
-        analysis_result = analyze_screen_with_gemini(user_input, b64_img=b64_image)
+        analysis_result = analyze_screen_with_gemini(user_input, b64_img=b64_image, is_expanded=is_expanded)
 
         # Record in conversational memory
         conversation_history.append({"role": "user", "content": user_input})
@@ -257,7 +296,7 @@ def process_agent_command_stream(user_input: str) -> Generator[dict[str, Any], N
     conversation_history.append({"role": "user", "content": user_input})
     system_prompt = {
         "role": "system",
-        "content": get_system_prompt(),
+        "content": get_system_prompt(is_expanded=is_expanded),
     }
     messages_to_send = [system_prompt] + conversation_history[-config.MAX_CONVERSATION_HISTORY:]
 
@@ -268,7 +307,7 @@ def process_agent_command_stream(user_input: str) -> Generator[dict[str, Any], N
             messages=messages_to_send,
             tools=TOOLS,
             tool_choice="auto",
-            max_tokens=config.GROQ_MAX_TOKENS
+            max_tokens=(config.GROQ_MAX_TOKENS_EXPANDED if is_expanded else config.GROQ_MAX_TOKENS)
         )
         response_message = initial_response.choices[0].message
 
@@ -348,7 +387,7 @@ def process_agent_command_stream(user_input: str) -> Generator[dict[str, Any], N
                     model=config.GROQ_MODEL,
                     messages=followup_messages,
                     stream=True,
-                    max_tokens=config.GROQ_MAX_TOKENS
+                    max_tokens=(config.GROQ_MAX_TOKENS_EXPANDED if is_expanded else config.GROQ_MAX_TOKENS)
                 )
                 full_content: list[str] = []
                 for chunk in followup_stream:
@@ -374,7 +413,7 @@ def process_agent_command_stream(user_input: str) -> Generator[dict[str, Any], N
             model=config.GROQ_MODEL,
             messages=messages_to_send,
             stream=True,
-            max_tokens=config.GROQ_MAX_TOKENS
+            max_tokens=(config.GROQ_MAX_TOKENS_EXPANDED if is_expanded else config.GROQ_MAX_TOKENS)
         )
 
         full_content: list[str] = []
@@ -395,10 +434,10 @@ def process_agent_command_stream(user_input: str) -> Generator[dict[str, Any], N
         yield {"type": "final", "data": err_msg}
 
 
-def process_agent_command(user_input: str) -> str:
+def process_agent_command(user_input: str, is_expanded: bool = False) -> str:
     """Synchronous convenience wrapper over the streaming generator."""
     final_text = ""
-    for event in process_agent_command_stream(user_input):
+    for event in process_agent_command_stream(user_input, is_expanded=is_expanded):
         if event["type"] == "final":
             final_text = event["data"]
     return final_text

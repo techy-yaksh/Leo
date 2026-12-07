@@ -23,6 +23,9 @@ os.environ["WEBVIEW2_DEFAULT_BACKGROUND_COLOR"] = "00000000"
 GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_MAX_TOKENS: int = int(os.getenv("GROQ_MAX_TOKENS", "2048"))
+# Expanded (1280x800 HUD) responses get a larger completion budget so
+# structured Markdown answers (headings, tables, code) are not truncated.
+GROQ_MAX_TOKENS_EXPANDED: int = int(os.getenv("GROQ_MAX_TOKENS_EXPANDED", "4096"))
 MAX_CONVERSATION_HISTORY: int = int(os.getenv("MAX_CONVERSATION_HISTORY", "10"))
 
 # ==============================================================================

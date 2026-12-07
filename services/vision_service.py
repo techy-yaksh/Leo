@@ -100,15 +100,35 @@ _VISION_NEUTRAL_PREFIX = (
     "Answer the user's question about the screen accurately and concisely in "
     "plain prose, without markdown or emoji.\n\n"
 )
+# Expanded HUD: structured Markdown is welcome after the opening summary.
+_VISION_BUTLER_EXPANDED_PREFIX = (
+    "You are L.E.O., the user's AI butler in an expanded HUD. Answer the user's "
+    "question about the screen in character: open with a direct 1-2 sentence "
+    "summary, addressing the user as \"Sir\" naturally at the opening or "
+    "mid-clause - never as a trailing \", Sir.\" suffix. Then structure the "
+    "details for scanning with ### headings, - **bold lead-in** bullets, "
+    "numbered steps, compact tables, and language-tagged code blocks when "
+    "relevant. Calm dry wit; keep prose crisp. Report every fact, name, number "
+    "and technical detail exactly as seen - accuracy is never sacrificed for "
+    "style.\n\n"
+)
+_VISION_NEUTRAL_EXPANDED_PREFIX = (
+    "Answer the user's question about the screen accurately: open with a 1-2 "
+    "sentence summary, then structure details with ### headings, - **bold "
+    "lead-in** bullets, numbered steps, compact tables, and language-tagged "
+    "code blocks when relevant. No emoji.\n\n"
+)
 
 
-def _vision_persona_prefix() -> str:
-    if (config.LEO_PERSONA_MODE or "butler").strip().lower() == "neutral":
-        return _VISION_NEUTRAL_PREFIX
-    return _VISION_BUTLER_PREFIX
+def _vision_persona_prefix(is_expanded: bool = False) -> str:
+    neutral = (config.LEO_PERSONA_MODE or "butler").strip().lower() == "neutral"
+    if is_expanded:
+        return _VISION_NEUTRAL_EXPANDED_PREFIX if neutral else _VISION_BUTLER_EXPANDED_PREFIX
+    return _VISION_NEUTRAL_PREFIX if neutral else _VISION_BUTLER_PREFIX
 
 
-def analyze_screen_with_gemini(prompt: str, b64_img: Optional[str] = None) -> str:
+def analyze_screen_with_gemini(prompt: str, b64_img: Optional[str] = None,
+                               is_expanded: bool = False) -> str:
     """
     Sends the user prompt and the base64 screen image to the `gemini-3.8-flash`
     multimodal model using the official Google GenAI SDK. The prompt is framed
@@ -117,7 +137,7 @@ def analyze_screen_with_gemini(prompt: str, b64_img: Optional[str] = None) -> st
     """
     start_time = time.time()
     b64_data = b64_img or capture_screen_b64()
-    framed_prompt = _vision_persona_prefix() + prompt
+    framed_prompt = _vision_persona_prefix(is_expanded=is_expanded) + prompt
 
     if not b64_data:
         return (

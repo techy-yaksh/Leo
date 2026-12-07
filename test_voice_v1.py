@@ -820,6 +820,143 @@ class VoiceV1Tests(unittest.TestCase):
         self.assertFalse([t for t in timeline if t[0] == b"CHUNK"])
 
     # ==========================================================================
+    # Expanded HUD: structured prompts + smart summary speech
+    # ==========================================================================
+    def test_16a_expanded_prompt_is_structured_collapsed_is_concise(self):
+        from services.agent_service import get_system_prompt
+        expanded = get_system_prompt("butler", is_expanded=True)
+        collapsed = get_system_prompt("butler", is_expanded=False)
+        for marker in ("###", "**", "|", "```python", "```bash"):
+            self.assertIn(marker, expanded)
+        self.assertIn("NEVER append", expanded)
+        self.assertLess(len(expanded) / 4.2, 260)     # ~220-260 tokens max
+        self.assertNotIn("###", collapsed)
+        self.assertNotIn("| Column", collapsed)
+
+    def test_16b_summary_only_speech_gate(self):
+        """Expanded HUD: speak only the opening summary + ONE handoff cue."""
+        stream = (
+            "Here is how it works Sir.\n\n### Steps\n- **Step 1:** Do X\n"
+            "```python\nprint(1)\n```"
+        )
+        with mock.patch.object(audio_service.SpeechSession, "_ensure_worker", lambda self: None):
+            session = audio_service.SpeechSession(summary_only=True)
+            session.feed(stream)
+            session.end()
+        items = []
+        while not session._phrase_queue.empty():
+            item = session._phrase_queue.get_nowait()
+            if item is not audio_service._STREAM_END:
+                items.append(item)
+        spoken = " ".join(items)
+        # The handoff cue goes through clean_tts_text(), so the pre-vocative
+        # comma is smoothed away ("...display Sir.") - that is the desired
+        # in-stride delivery.
+        self.assertEqual(
+            spoken,
+            "Here is how it works Sir. I've laid out the full breakdown on your display Sir.",
+        )
+        self.assertNotIn("Step 1", spoken)
+        self.assertNotIn("print(1)", spoken)
+        self.assertNotIn("code snippet", spoken)       # no double cue
+
+    def test_16c_full_speech_mode_speaks_everything(self):
+        """Collapsed mode (or read-all): full text with the code-block cue."""
+        stream = (
+            "Here is how it works Sir.\n\n### Steps\n- **Step 1:** Do X\n"
+            "```python\nprint(1)\n```"
+        )
+        with mock.patch.object(audio_service.SpeechSession, "_ensure_worker", lambda self: None):
+            session = audio_service.SpeechSession(summary_only=False)
+            session.feed(stream)
+            session.end()
+        items = []
+        while not session._phrase_queue.empty():
+            item = session._phrase_queue.get_nowait()
+            if item is not audio_service._STREAM_END:
+                items.append(item)
+        spoken = " ".join(items)
+        self.assertIn("Step 1", spoken)
+        self.assertIn("code snippet", spoken)
+        self.assertNotIn("print(1)", spoken)
+        self.assertNotIn("full breakdown", spoken)
+
+    def test_16d_summarize_for_speech_helper(self):
+        text = "Sir, the build is green.\n\n### Details\n- **Tests:** 42 passed"
+        self.assertEqual(
+            audio_service.summarize_for_speech(text),
+            "Sir, the build is green. I've laid out the full breakdown on your display, Sir.",
+        )
+
+    def test_16e_execute_intent_expanded_speaks_summary_only(self):
+        from services import server_service
+        response = "All good Sir.\n\n### Details\n- **A:** b"
+        with mock.patch.object(server_service, "process_agent_command",
+                               return_value=response) as agent_mock, \
+             mock.patch.object(server_service, "speak") as speak_mock:
+            reply = server_service.execute_intent("status report", expanded=True)
+        self.assertEqual(reply, response)
+        agent_mock.assert_called_once_with("status report", is_expanded=True)
+        speak_mock.assert_called_once()
+        spoken = speak_mock.call_args[0][0]
+        self.assertIn("full breakdown on your display, Sir.", spoken)
+        self.assertNotIn("###", spoken)
+
+    def test_16f_read_all_override_speaks_full_text(self):
+        from services import server_service
+        response = "All good Sir.\n\n### Details\n- **A:** b"
+        with mock.patch.object(server_service, "process_agent_command",
+                               return_value=response), \
+             mock.patch.object(server_service, "speak") as speak_mock:
+            server_service.execute_intent("read it all aloud", expanded=True)
+        speak_mock.assert_called_once_with(response, non_blocking=True)
+
+    def test_16g_stream_command_propagates_expanded_and_summary(self):
+        """SSE endpoint: body flag -> agent is_expanded + SpeechSession summary_only."""
+        from services import server_service
+        recorded = {}
+
+        class FakeSession:
+            def __init__(self, t_ref=None, summary_only=False):
+                recorded["summary_only"] = summary_only
+                self.fed = []
+                self.is_finished = False
+            def feed(self, sentence):
+                self.fed.append(sentence)
+            def end(self):
+                self.is_finished = True
+
+        def fake_stream(user_text, is_expanded=False):
+            recorded["user_text"] = user_text
+            recorded["is_expanded"] = is_expanded
+            yield {"type": "token", "data": "Hello Sir.\n\n### Steps\n"}
+            yield {"type": "token", "data": "- **Step 1:** Go."}
+            yield {"type": "final", "data": "Hello Sir.\n\n### Steps\n- **Step 1:** Go."}
+
+        with mock.patch.object(server_service, "SpeechSession", FakeSession), \
+             mock.patch.object(server_service, "process_agent_command_stream", fake_stream):
+            client = server_service.app.test_client()
+            resp = client.post("/stream_command",
+                               json={"command": "status", "expanded": True})
+            body = resp.get_data(as_text=True)
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(recorded["is_expanded"])
+            self.assertTrue(recorded["summary_only"])
+            self.assertIn('"type": "final"', body)
+            self.assertIn("### Steps", body)
+
+            recorded.clear()
+            client.post("/stream_command", json={"command": "status", "expanded": False})
+            self.assertFalse(recorded["is_expanded"])
+            self.assertFalse(recorded["summary_only"])
+
+            recorded.clear()
+            client.post("/stream_command",
+                        json={"command": "read it all aloud", "expanded": True})
+            self.assertTrue(recorded["is_expanded"])
+            self.assertFalse(recorded["summary_only"])   # explicit read-all wins
+
+    # ==========================================================================
     # Preserved pipelines
     # ==========================================================================
     def test_14_speaking_interruption_preserved(self):
@@ -849,7 +986,7 @@ class VoiceV1Tests(unittest.TestCase):
                                mock.MagicMock(return_value="Test reply.")) as agent_mock, \
              mock.patch.object(server_service, "speak") as speak_mock:
             reply = server_service.execute_intent("hello there")
-        agent_mock.assert_called_once_with("hello there")
+        agent_mock.assert_called_once_with("hello there", is_expanded=False)
         self.assertEqual(reply, "Test reply.")
         speak_mock.assert_called_once_with("Test reply.", non_blocking=True)
 

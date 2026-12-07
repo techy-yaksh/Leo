@@ -1719,6 +1719,112 @@
         }
 
         /* ==============================
+           CHATGPT-STYLE STRUCTURED RESPONSES
+           ============================== */
+        #leo-display { white-space: normal; }
+        #leo-display > :first-child { margin-top: 0; }
+        #leo-display > :last-child { margin-bottom: 0; }
+        #leo-display p { margin: 0 0 9px; }
+        #leo-display h2,
+        #leo-display h3,
+        #leo-display h4 {
+            margin: 14px 0 7px;
+            line-height: 1.35;
+            color: #f2f4f8;
+            font-weight: 600;
+            letter-spacing: 0.01em;
+        }
+        #leo-display h2 { font-size: 15.5px; }
+        #leo-display h3 { font-size: 14.5px; }
+        #leo-display h4 { font-size: 13.5px; }
+        #leo-display strong { color: #f2f4f8; font-weight: 600; }
+        #leo-display em { color: #e6e9f0; }
+
+        .md-list { margin: 4px 0 10px; padding-left: 20px; }
+        .md-list li { margin: 3px 0; }
+        .md-list li::marker { color: var(--text-3); }
+        .md-list ul, .md-list ol { margin: 3px 0; }
+
+        #leo-display blockquote {
+            margin: 8px 0;
+            padding: 6px 12px;
+            border-left: 2px solid rgba(255, 255, 255, 0.18);
+            color: var(--text-2);
+            background: rgba(255, 255, 255, 0.02);
+            border-radius: 0 6px 6px 0;
+        }
+
+        .inline-code {
+            font-family: var(--font-mono);
+            font-size: 12px;
+            background: rgba(255, 255, 255, 0.07);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 5px;
+            padding: 1px 5px;
+            color: #e8ebf2;
+        }
+
+        .md-table-wrap {
+            overflow-x: auto;
+            margin: 8px 0 12px;
+            border: 1px solid #2c2c2c;
+            border-radius: 8px;
+            background: #1a1a1a;
+        }
+        .md-table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+        .md-table th, .md-table td {
+            padding: 7px 10px;
+            border-bottom: 1px solid #2c2c2c;
+            text-align: left;
+            vertical-align: top;
+        }
+        .md-table th { background: #222222; color: #f0f2f6; font-weight: 600; }
+        .md-table tr:last-child td { border-bottom: none; }
+        .md-table tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.02); }
+
+        .code-card {
+            margin: 10px 0 12px;
+            border: 1px solid #2c2c2c;
+            border-radius: 9px;
+            overflow: hidden;
+            background: #141414;
+        }
+        .code-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 6px 10px;
+            background: #1e1e1e;
+            border-bottom: 1px solid #2c2c2c;
+        }
+        .code-lang {
+            font-family: var(--font-mono);
+            font-size: 9.5px;
+            letter-spacing: 0.14em;
+            color: var(--text-3);
+        }
+        .code-copy {
+            font-family: var(--font-mono);
+            font-size: 10px;
+            color: var(--text-2);
+            background: transparent;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 5px;
+            padding: 2px 9px;
+            cursor: pointer;
+            transition: color 0.15s ease, border-color 0.15s ease;
+        }
+        .code-copy:hover { color: #ffffff; border-color: rgba(255, 255, 255, 0.32); }
+        .code-pre { margin: 0; padding: 10px 12px; overflow-x: auto; }
+        .code-pre code {
+            font-family: var(--font-mono);
+            font-size: 12px;
+            line-height: 1.55;
+            color: #d6dae2;
+            white-space: pre;
+        }
+
+        /* ==============================
            EMPTY STATE SUGGESTIONS
            ============================== */
         .suggestions { padding-top: 2px; }
@@ -2566,6 +2672,199 @@
             if (suggestions) suggestions.classList.add('is-hidden');
         }
 
+        /* ==============================
+           BUILT-IN MARKDOWN RENDERER (offline-safe, no CDN dependency)
+           Escapes raw HTML first, then renders headings, bold/italic,
+           inline code, bullet/numbered lists, blockquotes, tables, and
+           fenced code cards with language tags + Copy buttons.
+           ============================== */
+        function escapeHtml(s) {
+            return String(s)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function inlineMd(s) {
+            var codes = [];
+            s = s.replace(/`([^`\n]+)`/g, function (_, c) {
+                codes.push('<code class="inline-code">' + c + '</code>');
+                return '\u0000' + (codes.length - 1) + '\u0000';
+            });
+            s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+            s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+            s = s.replace(/\u0000(\d+)\u0000/g, function (_, i) { return codes[+i]; });
+            return s;
+        }
+
+        function codeCard(lang, code) {
+            var label = (lang || 'code').toUpperCase();
+            return '<div class="code-card">' +
+                '<div class="code-head"><span class="code-lang">' + escapeHtml(label) + '</span>' +
+                '<button class="code-copy" type="button">Copy</button></div>' +
+                '<pre class="code-pre"><code>' + escapeHtml(code) + '</code></pre></div>';
+        }
+
+        function renderTable(rows) {
+            function cells(line) {
+                return line.replace(/^\s*\|/, '').replace(/\|\s*$/, '')
+                    .split('|').map(function (c) { return c.trim(); });
+            }
+            var head = cells(rows[0]);
+            var html = '<div class="md-table-wrap"><table class="md-table"><thead><tr>' +
+                head.map(function (c) { return '<th>' + inlineMd(escapeHtml(c)) + '</th>'; }).join('') +
+                '</tr></thead><tbody>';
+            rows.slice(1).forEach(function (r) {
+                html += '<tr>' + cells(r).map(function (c) {
+                    return '<td>' + inlineMd(escapeHtml(c)) + '</td>';
+                }).join('') + '</tr>';
+            });
+            return html + '</tbody></table></div>';
+        }
+
+        function renderMarkdown(raw) {
+            var lines = String(raw || '').replace(/\r\n/g, '\n').split('\n');
+            var html = [];
+            var para = [];
+            var i = 0;
+
+            function flushPara() {
+                if (para.length) {
+                    html.push('<p>' + inlineMd(escapeHtml(para.join(' '))) + '</p>');
+                    para = [];
+                }
+            }
+
+            while (i < lines.length) {
+                var line = lines[i];
+
+                var fence = line.match(/^\s*```\s*([A-Za-z0-9_+#.\-]*)\s*$/);
+                if (fence) {
+                    flushPara();
+                    var lang = fence[1] || '';
+                    var codeLines = [];
+                    i++;
+                    while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+                        codeLines.push(lines[i]);
+                        i++;
+                    }
+                    if (i < lines.length) i++;   // consume closing fence if present
+                    html.push(codeCard(lang, codeLines.join('\n')));
+                    continue;
+                }
+
+                var h = line.match(/^(#{1,6})\s+(.*)$/);
+                if (h) {
+                    flushPara();
+                    var lvl = Math.min(h[1].length + 1, 6);
+                    html.push('<h' + lvl + '>' + inlineMd(escapeHtml(h[2])) + '</h' + lvl + '>');
+                    i++;
+                    continue;
+                }
+
+                if (/\|/.test(line) && i + 1 < lines.length &&
+                    /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/.test(lines[i + 1])) {
+                    flushPara();
+                    var rows = [line];
+                    i += 2;   // skip the separator row
+                    while (i < lines.length && /\|/.test(lines[i]) && lines[i].trim()) {
+                        rows.push(lines[i]);
+                        i++;
+                    }
+                    html.push(renderTable(rows));
+                    continue;
+                }
+
+                if (/^\s*>\s?/.test(line)) {
+                    flushPara();
+                    var quote = [];
+                    while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+                        quote.push(lines[i].replace(/^\s*>\s?/, ''));
+                        i++;
+                    }
+                    html.push('<blockquote>' + inlineMd(escapeHtml(quote.join(' '))) + '</blockquote>');
+                    continue;
+                }
+
+                var item = line.match(/^\s*([-*]|\d+\.)\s+(.*)$/);
+                if (item) {
+                    flushPara();
+                    var ordered = /^\d+\./.test(item[1]);
+                    var items = [];
+                    while (i < lines.length) {
+                        var m = lines[i].match(/^\s*([-*]|\d+\.)\s+(.*)$/);
+                        if (!m) break;
+                        items.push('<li>' + inlineMd(escapeHtml(m[2])) + '</li>');
+                        i++;
+                    }
+                    var tag = ordered ? 'ol' : 'ul';
+                    html.push('<' + tag + ' class="md-list">' + items.join('') + '</' + tag + '>');
+                    continue;
+                }
+
+                if (!line.trim()) {
+                    flushPara();
+                    i++;
+                    continue;
+                }
+                para.push(line.trim());
+                i++;
+            }
+            flushPara();
+            return html.join('');
+        }
+
+        /* Copy-to-clipboard for code cards (works with or without the async
+           Clipboard API). Feedback: "Copied ✓" for ~1.5s. */
+        document.addEventListener('click', function (e) {
+            var btn = e.target && e.target.closest ? e.target.closest('.code-copy') : null;
+            if (!btn) return;
+            var card = btn.closest('.code-card');
+            var codeEl = card ? card.querySelector('code') : null;
+            if (!codeEl) return;
+            var code = codeEl.textContent;
+            function done() {
+                btn.textContent = 'Copied ✓';
+                setTimeout(function () { btn.textContent = 'Copy'; }, 1500);
+            }
+            function fallbackCopy() {
+                var ta = document.createElement('textarea');
+                ta.value = code;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand('copy'); done(); } catch (err) {}
+                document.body.removeChild(ta);
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(code).then(done).catch(fallbackCopy);
+            } else {
+                fallbackCopy();
+            }
+        });
+
+        /* Streaming render state: tokens accumulate as raw Markdown and are
+           re-rendered on a short throttle so code blocks/tables do not
+           flicker mid-token. Tool chips are DOM nodes kept across renders. */
+        var mdStream = { text: '', chips: [], cursor: null, pending: false };
+
+        function renderMdStream() {
+            mdStream.pending = false;
+            if (!leoDisplay) return;
+            leoDisplay.innerHTML = renderMarkdown(mdStream.text);
+            mdStream.chips.forEach(function (chip) { leoDisplay.appendChild(chip); });
+            if (mdStream.cursor) leoDisplay.appendChild(mdStream.cursor);
+        }
+
+        function scheduleMdRender() {
+            if (mdStream.pending) return;
+            mdStream.pending = true;
+            setTimeout(renderMdStream, 60);
+        }
+
         function addToolChip(text) {
             const chip = document.createElement('div');
             chip.className = 'tool-chip';
@@ -2579,10 +2878,8 @@
 
             chip.appendChild(icon);
             chip.appendChild(label);
-
-            const cursor = leoDisplay.querySelector('.streaming-cursor');
-            if (cursor) leoDisplay.insertBefore(chip, cursor);
-            else leoDisplay.appendChild(chip);
+            mdStream.chips.push(chip);
+            renderMdStream();
         }
 
         async function executeCommandStream(prompt) {
@@ -2604,6 +2901,7 @@
             const cursor = document.createElement('span');
             cursor.className = 'streaming-cursor';
             leoDisplay.appendChild(cursor);
+            mdStream = { text: '', chips: [], cursor: cursor, pending: false };
             leoTime.textContent = nowTime();
 
             applyState('thinking');
@@ -2613,7 +2911,7 @@
                 const response = await fetch('/stream_command', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ command: prompt })
+                    body: JSON.stringify({ command: prompt, expanded: !!isExpanded })
                 });
 
                 const reader = response.body.getReader();
@@ -2636,13 +2934,15 @@
                             try {
                                 const event = JSON.parse(rawJson);
                                 if (event.type === 'token') {
-                                    cursor.insertAdjacentText('beforebegin', event.data);
+                                    mdStream.text += event.data;
+                                    scheduleMdRender();
                                     scrollDown();
                                 } else if (event.type === 'tool_start') {
                                     addToolChip(event.data);
                                     scrollDown();
                                 } else if (event.type === 'final') {
-                                    leoDisplay.textContent = event.data || '';
+                                    mdStream.text = event.data || mdStream.text;
+                                    renderMdStream();
                                     scrollDown();
                                 }
                             } catch (pe) {}
@@ -2650,10 +2950,13 @@
                     }
                 }
             } catch (err) {
-                cursor.insertAdjacentText('beforebegin', 'Stream error: ' + err.message);
+                mdStream.text += '\n\nStream error: ' + err.message;
+                renderMdStream();
             } finally {
+                renderMdStream();
                 const c = leoDisplay.querySelector('.streaming-cursor');
                 if (c) c.remove();
+                mdStream.cursor = null;
                 isStreaming = false;
                 scrollDown();
             }

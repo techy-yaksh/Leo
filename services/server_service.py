@@ -29,7 +29,7 @@ import config
 from services.state_service import state_machine, AssistantState
 from services.hud_events import register_subscriber, unregister_subscriber, subscriber_count, publish_hud_event
 from services.agent_service import process_agent_command, process_agent_command_stream
-from services.audio_service import speak, SpeechSession, extract_complete_sentences
+from services.audio_service import speak, SpeechSession, extract_complete_sentences, summarize_for_speech
 from services.vision_service import capture_screen_b64, analyze_screen_with_gemini
 from services import quick_action_service
 from services import productivity_service
@@ -44,6 +44,12 @@ app = Flask(__name__, template_folder=str(config.BASE_DIR))
 window_instance: Any = None
 is_expanded: bool = False
 last_toggle_time: float = 0.0
+
+# Explicit "read it all aloud" requests override expanded-mode summary speech.
+_READ_ALL_PHRASES = (
+    "read it all", "read everything", "read aloud", "dictate the whole",
+    "read the whole", "read it out", "speak the whole",
+)
 corner_coords: tuple[int, int] = (0, 0)
 
 
@@ -227,9 +233,16 @@ def toggle_ui_mode(force_state: Optional[bool] = None) -> bool:
     return is_expanded
 
 
-def execute_intent(user_text: str) -> str:
-    """Core intent dispatcher: routes commands to agent reasoning, audio speech, or local lifecycle actions."""
-    global window_instance
+def execute_intent(user_text: str, expanded: Optional[bool] = None) -> str:
+    """Core intent dispatcher: routes commands to agent reasoning, audio speech, or local lifecycle actions.
+
+    expanded: HUD state for this turn (True = 1280x800 expanded, structured
+    answers + summary-only speech). None falls back to the live window state.
+    """
+    global window_instance, is_expanded
+    if expanded is None:
+        expanded = is_expanded
+    read_all = any(p in user_text.lower() for p in _READ_ALL_PHRASES)
     if not user_text:
         state_machine.transition_to(AssistantState.IDLE, "empty_command")
         return ""
@@ -292,19 +305,21 @@ def execute_intent(user_text: str) -> str:
     if any(k in clean_text for k in vision_triggers):
         state_machine.update_dialogue(leo_text="Capturing display via MSS and analyzing with Gemini 3.8 Flash...")
         b64_img = capture_screen_b64()
-        response_text = analyze_screen_with_gemini(user_text, b64_img=b64_img)
+        response_text = analyze_screen_with_gemini(user_text, b64_img=b64_img, is_expanded=expanded)
         state_machine.update_dialogue(leo_text=response_text)
-        speak(response_text, non_blocking=True)
+        spoken = summarize_for_speech(response_text) if (expanded and not read_all) else response_text
+        speak(spoken, non_blocking=True)
         return response_text
 
     # Execute intelligent command via Groq Agent
     print(f"[Orchestrator] Dispatching to Groq Agent: \"{user_text}\"")
-    response_text = process_agent_command(user_text)
+    response_text = process_agent_command(user_text, is_expanded=expanded)
     print(f"[Orchestrator] Agent generated response ({len(response_text)} chars): \"{response_text[:80]}...\"")
-    
+
     state_machine.update_dialogue(leo_text=response_text)
     print("[Orchestrator] Routing response to Speech/Audio engine...")
-    speak(response_text, non_blocking=True)
+    spoken = summarize_for_speech(response_text) if (expanded and not read_all) else response_text
+    speak(spoken, non_blocking=True)
 
     return response_text
 
@@ -351,11 +366,18 @@ def stream_command():
     if not user_text:
         return jsonify({"error": "No command provided"}), 400
 
+    # HUD state for this turn: explicit flag from the frontend wins; otherwise
+    # use the live native window state (F8 toggle authority).
+    expanded_flag = data.get('expanded')
+    expanded = bool(is_expanded if expanded_flag is None else expanded_flag)
+    read_all = any(p in user_text.lower() for p in _READ_ALL_PHRASES)
+    summary_only = expanded and not read_all
+
     clean_text = user_text.translate(str.maketrans('', '', string.punctuation)).lower().strip()
 
     # Intercept exit or sleep commands without streaming
     if any(k in clean_text for k in ["exit", "quit", "power down", "sleep", "go to sleep"]):
-        resp = execute_intent(user_text)
+        resp = execute_intent(user_text, expanded=expanded)
         def single_event():
             yield f"data: {json.dumps({'type': 'final', 'data': resp})}\n\n"
         return Response(single_event(), mimetype='text/event-stream')
@@ -387,7 +409,7 @@ def stream_command():
             nonlocal tts_session, t_first_sentence
             if tts_session is None:
                 # C3.3a: propagate command-receipt timestamp for [TTS Latency].
-                tts_session = SpeechSession(t_ref=t_cmd)
+                tts_session = SpeechSession(t_ref=t_cmd, summary_only=summary_only)
                 _lat_log("speech session created", t_cmd)
             if t_first_sentence is None:
                 t_first_sentence = time.monotonic()
@@ -395,7 +417,7 @@ def stream_command():
             tts_session.feed(sentence)
 
         try:
-            for event in process_agent_command_stream(user_text):
+            for event in process_agent_command_stream(user_text, is_expanded=expanded):
                 if event["type"] == "token":
                     if t_first_token is None:
                         t_first_token = time.monotonic()

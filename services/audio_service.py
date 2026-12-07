@@ -226,6 +226,49 @@ def _code_block_summary() -> str:
     )
 
 
+def _breakdown_summary() -> str:
+    """Mode-aware spoken handoff cue for expanded-HUD structured answers."""
+    butler = (config.LEO_PERSONA_MODE or "butler").strip().lower() != "neutral"
+    return (
+        "I've laid out the full breakdown on your display, Sir." if butler
+        else "I've laid out the full breakdown on your display."
+    )
+
+
+# Structural Markdown break: a line starting a heading, list, numbered item,
+# table row, blockquote, or fenced code block. Used by the expanded-HUD
+# summary speech gate to stop reading after the opening prose.
+_SUMMARY_STRUCT_RE = re.compile(
+    r"(?:^|\n)\s*(?:#{1,6}\s|[-*]\s|\d+\.\s|\||```|~~~|>\s)"
+)
+
+
+def _summary_head(text: str) -> "tuple[str, bool]":
+    """Return (opening 1-2 sentence summary, body_was_suppressed)."""
+    body = (text or "").strip()
+    if not body:
+        return "", False
+    match = _SUMMARY_STRUCT_RE.search(body)
+    head = body[:match.start()] if match else body
+    parts = re.split(r"(?<=[.!?])\s+", head.strip())
+    truncated = len(parts) > 2
+    head = " ".join(parts[:2]).strip()
+    return head, bool(match or truncated)
+
+
+def summarize_for_speech(text: str) -> str:
+    """Opening 1-2 sentences plus one crisp handoff cue (expanded HUD).
+
+    Used by the one-shot speak() path (voice commands / intercepts) so
+    expanded-mode replies are never read out in full.
+    """
+    head, suppressed = _summary_head(text)
+    if not suppressed:
+        return head
+    cue = _breakdown_summary()
+    return (head + " " + cue).strip() if head else cue
+
+
 def clean_tts_text(text: str) -> str:
     """
     Sanitize LLM output for speech synthesis (UI text is untouched: the SSE
@@ -1115,7 +1158,8 @@ class SpeechSession:
     session cannot be re-fed or resumed.
     """
 
-    def __init__(self, voice: Optional[str] = None, t_ref: Optional[float] = None) -> None:
+    def __init__(self, voice: Optional[str] = None, t_ref: Optional[float] = None,
+                 summary_only: bool = False) -> None:
         self.run_id = uuid.uuid4().hex[:6]
         self._voice = voice or config.TTS_VOICE
         # C3.3a: optional command-receipt monotonic timestamp for latency logs.
@@ -1128,6 +1172,13 @@ class SpeechSession:
         self._finished = False
         self._ended = False
         self._cancelled = False
+        # Expanded-HUD smart summary speech: speak only the opening 1-2
+        # sentences, suppress the structured body, then emit ONE handoff cue.
+        self._summary_only = summary_only
+        self._summary_done = False
+        self._summary_sentences_spoken = 0
+        self._body_suppressed = False
+        self._code_cue_emitted = False
         # Streaming code-fence guard state: a fenced block (``` ... ```) can
         # span many SSE token chunks, so the suppression flag and any partial
         # fence (a trailing ` or ``) must persist across feed() calls.
@@ -1183,13 +1234,16 @@ class SpeechSession:
             buffer = buffer[idx + 3:]
         return "".join(out)
 
-    def feed(self, sentence: str) -> None:
-        """Queue one completed sentence (FIFO). Ignored after end()/cancel().
-        Fenced code blocks spanning multiple streamed chunks are suppressed
-        here and replaced by the spoken placeholder (once per block)."""
+    def _feed_spoken(self, sentence: str) -> None:
+        """Internal: sanitize + fence-filter one phrase and queue it."""
         if not sentence:
             return
-        text = clean_tts_text(self._filter_code_stream(sentence)).strip()
+        filtered = self._filter_code_stream(sentence)
+        if _code_block_summary() in filtered:
+            # Remember a code-block cue was spoken so the expanded-HUD handoff
+            # cue is never emitted twice on the same turn.
+            self._code_cue_emitted = True
+        text = clean_tts_text(filtered).strip()
         if not text:
             return
         with self._lock:
@@ -1198,9 +1252,52 @@ class SpeechSession:
             self._ensure_worker()
         self._phrase_queue.put(text)
 
+    def feed(self, sentence: str) -> None:
+        """Queue one completed sentence (FIFO). Ignored after end()/cancel().
+        Fenced code blocks spanning multiple streamed chunks are suppressed
+        here and replaced by the spoken placeholder (once per block).
+
+        summary_only=True (expanded HUD): only the opening 1-2 sentences are
+        spoken; the structured body (headings, bullets, tables, code) is
+        suppressed, and end() emits one handoff cue if body content was
+        dropped."""
+        if not sentence:
+            return
+        if not self._summary_only:
+            self._feed_spoken(sentence)
+            return
+        if self._summary_done:
+            if sentence.strip():
+                self._body_suppressed = True
+            return
+        head, suppressed = _summary_head(sentence)
+        if head:
+            remaining = 2 - self._summary_sentences_spoken
+            parts = [p for p in re.split(r"(?<=[.!?])\s+", head.strip()) if p]
+            if remaining <= 0:
+                self._body_suppressed = True
+                self._summary_done = True
+                return
+            take = parts[:remaining]
+            text = " ".join(take).strip()
+            if text:
+                self._feed_spoken(text)
+            self._summary_sentences_spoken += len(take)
+            if len(parts) > remaining:
+                suppressed = True
+        if suppressed:
+            self._body_suppressed = True
+        if suppressed or self._summary_sentences_spoken >= 2:
+            self._summary_done = True
+
     def end(self) -> None:
         """Mark end of stream. A final unpunctuated fragment is still spoken.
-        Ignored after a prior end() or cancel()."""
+        Ignored after a prior end() or cancel().
+
+        summary_only sessions emit exactly one handoff cue when structured
+        body content was suppressed (never alongside a code-block cue)."""
+        if self._summary_only and self._body_suppressed and not self._code_cue_emitted:
+            self._feed_spoken(_breakdown_summary())
         with self._lock:
             if self._finished or self._ended:
                 return
