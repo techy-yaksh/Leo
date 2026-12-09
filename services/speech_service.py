@@ -12,6 +12,7 @@ Implements:
 """
 
 import io
+import os
 import re
 import sys
 import wave
@@ -52,6 +53,26 @@ if getattr(config, "GROQ_API_KEY", ""):
         print(f"[STT] Groq Whisper STT active (model: {config.STT_MODEL}).")
     except Exception as e:
         print(f"[STT] Groq client unavailable ({e}); Google web STT will be used.")
+
+
+def refresh_clients() -> bool:
+    """Mothership hot-reload: (re)build the Groq Whisper STT client from the
+    live config key without restarting Python. Returns True when active."""
+    global _groq_stt_client
+    key = (getattr(config, "GROQ_API_KEY", "") or os.environ.get("GROQ_API_KEY", "") or "").strip()
+    if not key or "your_" in key.lower():
+        _groq_stt_client = None
+        print("[STT] Groq Whisper STT disabled (no API key); Google web fallback active.")
+        return False
+    try:
+        from groq import Groq
+        _groq_stt_client = Groq(api_key=key)
+        print(f"[STT] Groq Whisper STT re-initialized (model: {config.STT_MODEL}).")
+        return True
+    except Exception as e:
+        print(f"[STT] Groq client unavailable ({e}); Google web STT will be used.")
+        _groq_stt_client = None
+        return False
 
 # Per-request network timeout (seconds) for Groq transcription; on timeout or
 # any error we fall back to recognizer.recognize_google().

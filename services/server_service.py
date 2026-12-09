@@ -29,10 +29,13 @@ import config
 from services.state_service import state_machine, AssistantState
 from services.hud_events import register_subscriber, unregister_subscriber, subscriber_count, publish_hud_event
 from services.agent_service import process_agent_command, process_agent_command_stream
+from services import agent_service
+from services import chat_store
 from services.audio_service import speak, SpeechSession, extract_complete_sentences, summarize_for_speech
 from services.vision_service import capture_screen_b64, analyze_screen_with_gemini
 from services import quick_action_service
 from services import productivity_service
+from services import settings_service
 
 # Suppress Werkzeug HTTP request logging
 logging.getLogger('werkzeug').setLevel(logging.ERROR)
@@ -233,11 +236,42 @@ def toggle_ui_mode(force_state: Optional[bool] = None) -> bool:
     return is_expanded
 
 
-def execute_intent(user_text: str, expanded: Optional[bool] = None) -> str:
+def _load_session_context(session_id: str) -> None:
+    """Load a persisted thread into agent_service conversational memory.
+
+    Called BEFORE the current user turn is appended to the store, so the
+    streaming pipeline (which appends the incoming user input itself) never
+    sees a duplicated turn."""
+    try:
+        agent_service.load_conversation_context(chat_store.get_messages(session_id))
+    except Exception as e:
+        print(f"[Chat Store] context load failed: {e}")
+
+
+def _record_turn(session_id: str, role: str, content: str, source: str) -> None:
+    """Persist one chat turn and fan it out live via /hud_events."""
+    if not content or not str(content).strip():
+        return
+    try:
+        msg = chat_store.append_message(session_id, role, str(content))
+        publish_hud_event("chat_message", {
+            "session_id": session_id,
+            "role": role,
+            "content": str(content),
+            "source": source,
+            "created_at": msg.get("created_at"),
+        })
+    except Exception as e:
+        print(f"[Chat Store] persist failed ({role}): {e}")
+
+
+def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_response: bool = True) -> str:
     """Core intent dispatcher: routes commands to agent reasoning, audio speech, or local lifecycle actions.
 
     expanded: HUD state for this turn (True = 1280x800 expanded, structured
     answers + summary-only speech). None falls back to the live window state.
+    speak_response: False suppresses TTS (Workspace silent-by-default); the
+    shutdown goodbye is always spoken as part of the exit UX.
     """
     global window_instance, is_expanded
     if expanded is None:
@@ -258,7 +292,8 @@ def execute_intent(user_text: str, expanded: Optional[bool] = None) -> str:
     if "sleep" in clean_text or "go to sleep" in clean_text:
         response_text = "Entering standby mode."
         state_machine.update_dialogue(leo_text=response_text)
-        speak(response_text, non_blocking=True)
+        if speak_response:
+            speak(response_text, non_blocking=True)
         return response_text
 
     # Immediate shutdown command handling
@@ -303,12 +338,22 @@ def execute_intent(user_text: str, expanded: Optional[bool] = None) -> str:
     # PHASE 4: Direct Screen Vision Trigger
     vision_triggers = ["what is on my screen", "analyze screen", "look at screen", "read screen", "look at this"]
     if any(k in clean_text for k in vision_triggers):
+        if not config.VISION_ENABLED:
+            response_text = (
+                "Vision analysis is disabled, Sir. Enable it from the Mothership Control Panel."
+                if expanded else "Vision analysis is disabled. Enable it in the Control Panel."
+            )
+            state_machine.update_dialogue(leo_text=response_text)
+            if speak_response:
+                speak(response_text, non_blocking=True)
+            return response_text
         state_machine.update_dialogue(leo_text="Capturing display via MSS and analyzing with Gemini 3.8 Flash...")
         b64_img = capture_screen_b64()
         response_text = analyze_screen_with_gemini(user_text, b64_img=b64_img, is_expanded=expanded)
         state_machine.update_dialogue(leo_text=response_text)
-        spoken = summarize_for_speech(response_text) if (expanded and not read_all) else response_text
-        speak(spoken, non_blocking=True)
+        spoken = summarize_for_speech(response_text) if (expanded and not read_all and config.AUTO_SUMMARY_SPEECH) else response_text
+        if speak_response:
+            speak(spoken, non_blocking=True)
         return response_text
 
     # Execute intelligent command via Groq Agent
@@ -318,8 +363,9 @@ def execute_intent(user_text: str, expanded: Optional[bool] = None) -> str:
 
     state_machine.update_dialogue(leo_text=response_text)
     print("[Orchestrator] Routing response to Speech/Audio engine...")
-    spoken = summarize_for_speech(response_text) if (expanded and not read_all) else response_text
-    speak(spoken, non_blocking=True)
+    spoken = summarize_for_speech(response_text) if (expanded and not read_all and config.AUTO_SUMMARY_SPEECH) else response_text
+    if speak_response:
+        speak(spoken, non_blocking=True)
 
     return response_text
 
@@ -330,10 +376,23 @@ def execute_intent(user_text: str, expanded: Optional[bool] = None) -> str:
 
 @app.route('/process_command', methods=['POST'])
 def process_command():
-    """Endpoint for user text commands sent from the terminal interface."""
+    """Endpoint for user text commands sent from the terminal interface.
+
+    Persists the exchange to the active/selected chat thread and publishes
+    chat_message events so the Workspace stays in sync with voice turns.
+    """
     data = request.json or {}
     user_text = data.get('command', '').strip()
-    return jsonify({"response": execute_intent(user_text)})
+    source = (data.get('source') or 'pill').strip()
+    session_id = (data.get('session_id') or chat_store.get_or_create_active_session()['id'])
+    speak_flag = bool(data.get('speak', source != 'workspace'))
+    expanded = True if source == 'workspace' else None
+
+    _load_session_context(session_id)
+    _record_turn(session_id, 'user', user_text, source)
+    response = execute_intent(user_text, expanded=expanded, speak_response=speak_flag)
+    _record_turn(session_id, 'assistant', response or '', source)
+    return jsonify({"response": response, "session_id": session_id})
 
 
 @app.route('/ptt_start', methods=['POST'])
@@ -359,25 +418,46 @@ def ptt_stop():
 
 @app.route('/stream_command', methods=['POST'])
 def stream_command():
-    """Server-Sent Events (SSE) streaming endpoint for instantaneous, token-by-token replies."""
+    """Server-Sent Events (SSE) streaming endpoint for instantaneous, token-by-token replies.
+
+    Workspace integration (source="workspace"):
+    - forces expanded=True structured formatting,
+    - suppresses TTS unless {"speak": true} is explicitly passed,
+    - persists user + final assistant turns to the selected chat thread,
+    - publishes chat_message on /hud_events so voice turns from the Island
+      Pill appear live in the Workspace (and vice versa).
+    """
     data = request.json or {}
     user_text = data.get('command', '').strip()
 
     if not user_text:
         return jsonify({"error": "No command provided"}), 400
 
-    # HUD state for this turn: explicit flag from the frontend wins; otherwise
-    # use the live native window state (F8 toggle authority).
+    source = (data.get('source') or 'pill').strip()
+    session_id = (data.get('session_id') or chat_store.get_or_create_active_session()['id'])
+    speak_flag = bool(data.get('speak', source != 'workspace'))
+
+    # HUD state for this turn: workspace is always structured/expanded; the
+    # pill uses its explicit flag or the live native window state (F8).
     expanded_flag = data.get('expanded')
-    expanded = bool(is_expanded if expanded_flag is None else expanded_flag)
+    if source == 'workspace':
+        expanded = True
+    else:
+        expanded = bool(is_expanded if expanded_flag is None else expanded_flag)
     read_all = any(p in user_text.lower() for p in _READ_ALL_PHRASES)
-    summary_only = expanded and not read_all
+    # Workspace speak:true reads the full reply (no summary truncation).
+    summary_only = (
+        expanded and not read_all and config.AUTO_SUMMARY_SPEECH and source != 'workspace'
+    )
 
     clean_text = user_text.translate(str.maketrans('', '', string.punctuation)).lower().strip()
 
     # Intercept exit or sleep commands without streaming
     if any(k in clean_text for k in ["exit", "quit", "power down", "sleep", "go to sleep"]):
-        resp = execute_intent(user_text, expanded=expanded)
+        _load_session_context(session_id)
+        _record_turn(session_id, 'user', user_text, source)
+        resp = execute_intent(user_text, expanded=expanded, speak_response=speak_flag)
+        _record_turn(session_id, 'assistant', resp or '', source)
         def single_event():
             yield f"data: {json.dumps({'type': 'final', 'data': resp})}\n\n"
         return Response(single_event(), mimetype='text/event-stream')
@@ -385,6 +465,11 @@ def stream_command():
     def generate_events() -> Generator[str, None, None]:
         state_machine.transition_to(AssistantState.PROCESSING, "sse_stream_started")
         state_machine.update_dialogue(user_text=user_text, leo_text="")
+
+        # Chat thread sync: load prior turns into agent memory BEFORE the
+        # current user turn is persisted (the agent appends the input itself).
+        _load_session_context(session_id)
+        _record_turn(session_id, 'user', user_text, source)
 
         # STAGE C2: Streaming TTS. Begin speaking as soon as the first complete
         # sentence arrives instead of waiting for the entire LLM response. The
@@ -407,6 +492,8 @@ def stream_command():
 
         def _feed_sentence(sentence: str) -> None:
             nonlocal tts_session, t_first_sentence
+            if not speak_flag:
+                return  # Workspace silent-by-default: never construct a TTS session.
             if tts_session is None:
                 # C3.3a: propagate command-receipt timestamp for [TTS Latency].
                 tts_session = SpeechSession(t_ref=t_cmd, summary_only=summary_only)
@@ -477,6 +564,12 @@ def stream_command():
                     tts_session.end()
                 except Exception:
                     pass
+            # Persist the assistant turn exactly once, even when the client
+            # disconnects mid-stream (GeneratorExit) — partial replies are
+            # still worth keeping in the thread.
+            reply = "".join(full_response_parts).strip()
+            if reply:
+                _record_turn(session_id, 'assistant', reply, source)
 
         complete_response = "".join(full_response_parts)
         if complete_response:
@@ -488,6 +581,8 @@ def stream_command():
 @app.route('/trigger_vision', methods=['POST'])
 def trigger_vision():
     """Dedicated endpoint to trigger multimodal screen analysis immediately."""
+    if not config.VISION_ENABLED:
+        return jsonify({"error": "Vision analysis is disabled. Enable it in the Mothership Control Panel."}), 403
     data = request.json or {}
     custom_prompt = data.get('prompt') or "Analyze what is visible on my screen in detail."
 
@@ -812,6 +907,129 @@ def resize_hud():
     req_expanded = data.get('expanded', not is_expanded)
     res_state = toggle_ui_mode(force_state=req_expanded)
     return jsonify({"status": "ok", "expanded": res_state})
+
+
+# ==============================================================================
+# MOTHERSHIP CONTROL PANEL — dedicated operations window (GET /control)
+# ==============================================================================
+
+@app.route('/control')
+def control_panel():
+    """Standalone Mothership Control Panel (separate window; NOT the pill)."""
+    return render_template('control_panel.html')
+
+
+@app.route('/api/control/state', methods=['GET'])
+def control_state():
+    """Panel bootstrap: masked secrets, settings, telemetry, fleet status.
+    Raw API key values are NEVER included in this response."""
+    try:
+        state = settings_service.get_state()
+        cpu = psutil.cpu_percent(interval=None)
+        ram = psutil.virtual_memory().percent
+        battery = psutil.sensors_battery()
+        snapshot = state_machine.get_snapshot()
+        state["telemetry"] = {
+            "cpu": cpu,
+            "ram": ram,
+            "battery": battery.percent if battery else 100,
+            "plugged": battery.power_plugged if battery else True,
+            "state": snapshot.get("state", "standby"),
+            "hud_clients": subscriber_count(),
+            "is_expanded": is_expanded,
+        }
+        state["fleet"] = settings_service.fleet_status()
+        return jsonify(state)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/control/settings', methods=['POST'])
+def control_settings():
+    """Validate + persist + hot-reload a partial settings update."""
+    data = request.json or {}
+    report = settings_service.apply_updates(data)
+    return jsonify(report), (200 if report.get("ok") else 400)
+
+
+@app.route('/api/control/test_voice', methods=['POST'])
+def control_test_voice():
+    """Speak a short sample with the ACTIVE voice/rate/pitch settings."""
+    data = request.json or {}
+    text = data.get("text")
+    settings_service.test_voice(text)
+    return jsonify({"status": "speaking"})
+
+
+@app.route('/api/control/fleet', methods=['POST'])
+def control_fleet():
+    """Dispatch one Mothership fleet command (open panels, toggle pill, ...)."""
+    data = request.json or {}
+    result = settings_service.fleet_action(data.get("action", ""), data)
+    return jsonify(result), (200 if result.get("ok") else 400)
+
+
+# ==============================================================================
+# WORKSPACE — full-screen chat app + SQLite thread history
+# ==============================================================================
+
+@app.route('/workspace')
+def workspace():
+    """Standalone full-screen Workspace (Window 3; separate from pill/panel)."""
+    return render_template('workspace.html')
+
+
+@app.route('/api/chats', methods=['GET'])
+def api_chats_list():
+    """List chat threads + the active session id."""
+    active = chat_store.get_or_create_active_session()
+    return jsonify({"sessions": chat_store.list_sessions(),
+                    "active_session_id": active["id"]})
+
+
+@app.route('/api/chats', methods=['POST'])
+def api_chats_create():
+    """Create and activate a new chat thread."""
+    data = request.json or {}
+    session = chat_store.create_session(data.get("title") or "New Chat")
+    return jsonify({"session": session,
+                    "sessions": chat_store.list_sessions(),
+                    "active_session_id": session["id"]}), 201
+
+
+@app.route('/api/chats/<session_id>', methods=['GET'])
+def api_chats_get(session_id: str):
+    """Fetch a thread's messages and make it the active thread."""
+    session = chat_store.get_session(session_id)
+    if not session:
+        return jsonify({"error": "session not found"}), 404
+    chat_store.set_active_session(session_id)
+    return jsonify({"session": session,
+                    "messages": chat_store.get_messages(session_id),
+                    "active_session_id": session_id})
+
+
+@app.route('/api/chats/<session_id>', methods=['PATCH'])
+def api_chats_rename(session_id: str):
+    """Rename a thread."""
+    data = request.json or {}
+    title = (data.get("title") or "").strip()
+    if not title:
+        return jsonify({"error": "title required"}), 400
+    if not chat_store.rename_session(session_id, title):
+        return jsonify({"error": "session not found"}), 404
+    return jsonify({"ok": True, "session": chat_store.get_session(session_id)})
+
+
+@app.route('/api/chats/<session_id>', methods=['DELETE'])
+def api_chats_delete(session_id: str):
+    """Delete a thread (falling back to another thread or a fresh one)."""
+    if not chat_store.get_session(session_id):
+        return jsonify({"error": "session not found"}), 404
+    new_active = chat_store.delete_session(session_id)
+    return jsonify({"ok": True,
+                    "active_session_id": new_active,
+                    "sessions": chat_store.list_sessions()})
 
 
 @app.route('/')

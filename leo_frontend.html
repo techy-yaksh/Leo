@@ -350,6 +350,29 @@
             pointer-events: none;
         }
 
+        /* Mothership Control Panel trigger (gear). Sits inside the pill's
+           right edge; re-enables pointer events on itself only so the pill's
+           drag/click surface is untouched everywhere else. */
+        .pill-gear {
+            flex: none;
+            width: 22px;
+            height: 22px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            margin: 0 0 0 -2px;
+            color: var(--text-3);
+            background: transparent;
+            border: none;
+            border-radius: 50%;
+            cursor: pointer;
+            pointer-events: auto;
+            transition: color 0.15s ease, background 0.15s ease;
+        }
+        .pill-gear svg { width: 13px; height: 13px; }
+        .pill-gear:hover { color: #f2f4f8; background: rgba(255, 255, 255, 0.09); }
+
         /* Resting accent height is quieter; it grows a touch when active. */
         .hud-card[data-state="listening"] .pill-accent,
         .hud-card[data-state="thinking"] .pill-accent,
@@ -2011,6 +2034,14 @@
                 <span class="pill-wave" id="pill-wave">
                     <i></i><i></i><i></i><i></i><i></i>
                 </span>
+                <!-- Mothership Control Panel trigger: opens Window 2 without
+                     expanding or dragging the pill itself. -->
+                <button class="pill-gear" id="pill-gear" title="Mothership Control Panel" aria-label="Open Mothership Control Panel">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="3"/>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+                    </svg>
+                </button>
             </div>
         </div>
 
@@ -2471,6 +2502,27 @@
             /* DI-1: pause/resume background work on state changes. */
             updateClockVisibility();
             updateWaveformAnimation();
+        }
+
+        /* ==============================
+           MOTHERSHIP CONTROL PANEL TRIGGER
+           The gear opens Window 2 via the fleet endpoint (backend publishes
+           open_control_panel on /hud_events; the Tauri shell applies it).
+           stopPropagation keeps the pill's click-to-expand untouched.
+           ============================== */
+        const pillGear = document.getElementById('pill-gear');
+        if (pillGear) {
+            pillGear.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                try {
+                    await fetch('/api/control/fleet', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'open_control_panel' })
+                    });
+                } catch (err) { /* shell may be absent (pywebview mode) — silent no-op */ }
+            });
         }
 
         /* ==============================

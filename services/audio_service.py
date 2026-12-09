@@ -118,7 +118,9 @@ _starter_prewarm_started = False
 
 
 def _starter_cues_enabled() -> bool:
-    """Starter cues are a butler-persona behavior only."""
+    """Master switch (Control Panel) AND butler-persona behavior."""
+    if not getattr(config, "STARTER_CUES_ENABLED", True):
+        return False
     return (config.LEO_PERSONA_MODE or "butler").strip().lower() != "neutral"
 
 
@@ -154,6 +156,17 @@ def prewarm_starter_cues() -> None:
         _starter_prewarm_started = True
     threading.Thread(target=_prewarm_starter_cues_worker,
                      name="leo-cue-prewarm", daemon=True).start()
+
+
+def refresh_starter_cues() -> None:
+    """Mothership hot-reload: drop cached cues and re-synthesize them with the
+    CURRENT voice/rate/pitch in the background. Never raises."""
+    global _starter_prewarm_started, _starter_last_phrase
+    with _starter_lock:
+        _starter_cues.clear()
+        _starter_prewarm_started = False
+        _starter_last_phrase = None
+    prewarm_starter_cues()
 
 
 def _play_starter_cue(abort_event: Optional[threading.Event] = None) -> None:

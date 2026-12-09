@@ -30,7 +30,7 @@ use std::process::Child;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use tauri::Manager;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Pill geometry in *logical* (CSS) pixels — matches tauri.conf.json window size.
 const PILL_W: i32 = 220;
@@ -856,11 +856,13 @@ fn spawn_hud_events_watcher(window: tauri::WebviewWindow, backend: tauri::Url, a
                         apply_hud_geometry(&win, expanded, top);
                     }
                     "hud_visibility" => {
-                        // Ensure-visible: un-minimize + show + reassert topmost,
-                        // WITHOUT activation/focus steal (the wake-word path
-                        // expects the pill visible but must not yank focus).
+                        // Ensure-visible / hide: un-minimize + show + reassert
+                        // topmost WITHOUT activation/focus steal (the wake-word
+                        // path expects the pill visible but must not yank focus).
+                        // Mothership fleet commands may also request "hide".
                         if let Ok(v) = serde_json::from_str::<serde_json::Value>(data) {
-                            if v["action"].as_str() == Some("show") {
+                            match v["action"].as_str() {
+                                Some("show") => {
                                 log_line("hud_visibility show received");
                                 let win2 = win.clone();
                                 std::thread::spawn(move || {
@@ -874,8 +876,53 @@ fn spawn_hud_events_watcher(window: tauri::WebviewWindow, backend: tauri::Url, a
                                     }
                                     log_line("hud_visibility: ensure-visible applied");
                                 });
+                                }
+                                Some("hide") => {
+                                    log_line("hud_visibility hide received");
+                                    let win2 = win.clone();
+                                    std::thread::spawn(move || {
+                                        let _ = win2.hide();
+                                    });
+                                }
+                                _ => {}
                             }
                         }
+                    }
+                    "hud_center" => {
+                        // Mothership "Center" command: re-position the pill to
+                        // the top-centre of the primary display at its CURRENT
+                        // size (no resize, no reshape, no focus steal).
+                        log_line("hud_center received");
+                        let win2 = win.clone();
+                        std::thread::spawn(move || {
+                            let hwnd = win2.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+                            if hwnd != 0 {
+                                unsafe {
+                                    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                                    if GetWindowRect(hwnd, &mut rect) != 0 {
+                                        let w = rect.right - rect.left;
+                                        let dpi = GetDpiForWindow(hwnd);
+                                        let dpi = if dpi == 0 { 96 } else { dpi };
+                                        let scale = dpi as f64 / 96.0;
+                                        let screen_w = GetSystemMetrics(SM_CXSCREEN);
+                                        let x = ((screen_w - w) / 2).max(0);
+                                        let y = (TOP_MARGIN as f64 * scale).round() as i32;
+                                        SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+                                    }
+                                }
+                            }
+                            log_line("hud_center: pill re-centred");
+                        });
+                    }
+                    "open_control_panel" => {
+                        // Mothership Control Panel: open (or focus) Window 2.
+                        log_line("open_control_panel received");
+                        open_control_panel_window(&app2);
+                    }
+                    "open_workspace" => {
+                        // Full-screen chat Workspace: open (or focus) Window 3.
+                        log_line("open_workspace received");
+                        open_workspace_window(&app2);
                     }
                     "hud_exit" => {
                         // Clean application exit on the main thread. RunEvent::Exit
@@ -916,6 +963,126 @@ fn spawn_hud_events_watcher(window: tauri::WebviewWindow, backend: tauri::Url, a
             std::thread::sleep(Duration::from_secs(2));
         }
     });
+}
+
+// ============================================================================
+// MOTHERSHIP CONTROL PANEL — dedicated second native window (Window 2)
+// ============================================================================
+// A real desktop control panel: 1160x760, centred, resizable, standard
+// decorations. Completely distinct from the frameless 220x38 Island Pill —
+// the pill's shaping, geometry authority and SSE watcher are untouched.
+// The panel lives at the backend's /control route (same host:port as /hud).
+
+/// Derive the /control URL from the configured backend URL's scheme+host+port.
+fn control_panel_url() -> String {
+    backend_page_url("/control")
+}
+
+/// Derive the /workspace URL from the configured backend URL.
+fn workspace_url() -> String {
+    backend_page_url("/workspace")
+}
+
+/// Keep "scheme://host:port" from the configured backend URL and append a path.
+fn backend_page_url(path: &str) -> String {
+    let base = backend_url();
+    let trimmed = base.trim_end_matches('/');
+    match trimmed.rfind('/') {
+        // keep "scheme://host:port" (strip the trailing "/hud" path)
+        Some(idx) if idx >= 7 => format!("{}{}", &trimmed[..idx], path),
+        _ => format!("http://127.0.0.1:5000{}", path),
+    }
+}
+
+fn open_control_panel_window(app: &AppHandle) {
+    // Already open? Just raise it.
+    if let Some(win) = app.get_webview_window("control-panel") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        log_line("control-panel: existing window shown/focused");
+        return;
+    }
+    let url = match control_panel_url().parse::<tauri::Url>() {
+        Ok(u) => u,
+        Err(e) => {
+            log_line(&format!("control-panel URL parse failed: {e}"));
+            return;
+        }
+    };
+    // Window creation must happen on the main thread; the SSE watcher and the
+    // Tauri command both funnel through here.
+    let app2 = app.clone();
+    let result = app.run_on_main_thread(move || {
+        match WebviewWindowBuilder::new(&app2, "control-panel", WebviewUrl::External(url))
+            .title("L.E.O. — Mothership Control Panel")
+            .inner_size(1160.0, 760.0)
+            .min_inner_size(980.0, 640.0)
+            .center()
+            .resizable(true)
+            .build()
+        {
+            Ok(_) => log_line("control-panel window created (1160x760, decorated, resizable)"),
+            Err(e) => log_line(&format!("control-panel build failed: {e}")),
+        }
+    });
+    if let Err(e) = result {
+        log_line(&format!("control-panel scheduling failed: {e}"));
+    }
+}
+
+/// Tauri command: open (or focus) the Mothership Control Panel window.
+#[tauri::command]
+fn open_control_panel(app: AppHandle) {
+    open_control_panel_window(&app);
+}
+
+// ============================================================================
+// WORKSPACE — full-screen chat window (Window 3)
+// ============================================================================
+// Claude/ChatGPT-style conversation app: 1360x860, centred, resizable,
+// decorated and MAXIMIZED. Completely separate from the frameless pill and
+// the 1160x760 control panel.
+
+fn open_workspace_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("workspace") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        log_line("workspace: existing window shown/focused");
+        return;
+    }
+    let url = match workspace_url().parse::<tauri::Url>() {
+        Ok(u) => u,
+        Err(e) => {
+            log_line(&format!("workspace URL parse failed: {e}"));
+            return;
+        }
+    };
+    let app2 = app.clone();
+    let result = app.run_on_main_thread(move || {
+        match WebviewWindowBuilder::new(&app2, "workspace", WebviewUrl::External(url))
+            .title("L.E.O. — Workspace")
+            .inner_size(1360.0, 860.0)
+            .min_inner_size(980.0, 640.0)
+            .decorations(true)
+            .resizable(true)
+            .maximized(true)
+            .build()
+        {
+            Ok(_) => log_line("workspace window created (1360x860, maximized, decorated)"),
+            Err(e) => log_line(&format!("workspace build failed: {e}")),
+        }
+    });
+    if let Err(e) = result {
+        log_line(&format!("workspace scheduling failed: {e}"));
+    }
+}
+
+/// Tauri command: open (or focus) the full-screen Workspace window.
+#[tauri::command]
+fn open_workspace(app: AppHandle) {
+    open_workspace_window(&app);
 }
 
 /// Tauri command: expand to the conversational HUD (native geometry only;
@@ -979,7 +1146,12 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![expand_hud, collapse_hud])
+        .invoke_handler(tauri::generate_handler![
+            expand_hud,
+            collapse_hud,
+            open_control_panel,
+            open_workspace
+        ])
         .build(tauri::generate_context!())
         .expect("error while building L.E.O. HUD shell")
         .run(|_app, event| {

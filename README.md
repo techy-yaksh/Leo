@@ -1,6 +1,6 @@
 # L.E.O. (Living Electronic Orchestrator)
 
-> A Dynamic-Island-style desktop AI assistant for Windows combining a native Tauri v2 capsule HUD (`leo-tauri`) with a modular Python/Flask backend, dual LLM inference (Groq LPU + Google Gemini Vision), interruptible neural TTS, and a 6-view operations dashboard.
+> A Dynamic-Island-style desktop AI assistant for Windows combining a native Tauri v2 capsule HUD (`leo-tauri`) with a modular Python/Flask backend, dual LLM inference (Groq LPU + Google Gemini Vision), interruptible neural TTS, a 6-view operations dashboard, a full-screen chat Workspace, and a hot-reloading Mothership Control Panel.
 
 ---
 
@@ -17,13 +17,16 @@
   - **Focus**: Deadline-based focus timer (`15`, `25`, `45`, `60` min presets + custom duration) with `localStorage` session persistence and pause/resume/reset controls.
   - **System**: Live hardware & network monitor (`psutil`) displaying CPU, memory, battery, fixed disks, network down/up rates, and system uptime.
   - **Activity**: Unified activity feed tracking productivity and focus events.
+- **Full-Screen Chat Workspace (`/workspace`)**:
+  - Dedicated multi-thread chat interface (`workspace.html`) backed by SQLite persistence (`services/chat_store.py`, `data/leo_chats.db`) with auto-titled threads, session switching, and shared active-thread sync with the Island Pill.
+- **Mothership Control Panel (`/control`)**:
+  - Runtime settings & operations UI (`control_panel.html`, `services/settings_service.py`) supporting masked API key status (`GROQ_API_KEY`, `GEMINI_API_KEY`), `.env` persistence, live client hot-reload without restarting Python, voice/TTS tuning (`TTS_VOICE`, `TTS_RATE`, `TTS_PITCH`) with live voice testing, operations toggles, and fleet control actions.
 - **Dual LLM Inference & Screen Vision**:
-  - **Groq LPU** (`openai/gpt-oss-120b` default) for low-latency SSE streaming, tool routing, and conversation memory (`services/agent_service.py`).
+  - **Groq LPU** (`openai/gpt-oss-120b` default) for low-latency SSE streaming, tool calling, and conversation memory (`services/agent_service.py`).
   - **Google Gemini** (`gemini-3.8-flash` default) with `mss` screen capture (`services/vision_service.py`) for real-time visual screen analysis.
 - **Interruptible Voice Pipeline**:
-  - **Push-to-Talk (default)**: Hold `F12` to record, release to transcribe (`services/speech_service.py`). Alt keys are not bound.
-  - **Optional Wake Word**: The `openWakeWord` listener (`leo.onnx` if present, otherwise `hey_jarvis`) is **disabled by default** in Stage V1. Set `WAKE_WORD_ENABLED=True` to restore always-on detection; the implementation and models are unchanged.
-  - **Neural TTS**: Streaming **Microsoft Edge TTS** (`edge-tts`) with offline `pyttsx3` fallback (`services/audio_service.py`), plus instant speech interruption via `F12`.
+  - **Wake Word & Push-to-Talk**: `openWakeWord` listener (`leo.onnx` if present, otherwise `hey_jarvis`), `Right Alt` Push-to-Talk (`services/speech_service.py`), and HTTP PTT endpoints (`/ptt_start`, `/ptt_stop`).
+  - **Neural TTS**: Streaming **Microsoft Edge TTS** (`edge-tts`) with offline `pyttsx3` fallback (`services/audio_service.py`), plus instant speech interruption via `Right Alt`.
 - **Thread-Safe State Machine & OS Automation**:
   - Atomic state transitions across `IDLE`, `LISTENING`, `PROCESSING`, and `SPEAKING` (`services/state_service.py`).
   - Native Windows audio control (`pycaw`), app/browser launching, Spotify playback (`spotipy`), and web search (`duckduckgo-search`) via `services/system_service.py`.
@@ -35,9 +38,9 @@
 | Input | State / Mode | Action |
 | :--- | :--- | :--- |
 | `F8` | Global Hotkey | Toggle between **Collapsed Pill (`220×38`)** and **Expanded Dashboard (`580×440`)** |
-| `F12` | Global (`IDLE`) | **Push-to-Talk (PTT)**: Hold to record, release to process |
-| `F12` | Global (`SPEAKING`) | **Audio Interrupt**: Immediately stops TTS playback and switches to listening |
-| Wake Word | Voice (opt-in) | Disabled by default; set `WAKE_WORD_ENABLED=True` to say *"Hey Jarvis"* (or custom `leo.onnx`) |
+| `Right Alt` | Global (`IDLE`) | **Push-to-Talk (PTT)**: Hold to record, release to process |
+| `Right Alt` | Global (`SPEAKING`) | **Audio Interrupt**: Immediately stops TTS playback and switches to listening |
+| Wake Word | Voice | Say *"Hey Jarvis"* (or custom `leo.onnx` wake word) to activate |
 
 ---
 
@@ -49,11 +52,15 @@ LEO/
 ├── .gitignore                      # Excludes .env, caches, audio temps, runtime stores
 ├── config.py                       # Typed configuration & .env loader
 ├── main.py                         # Application orchestrator & legacy pywebview entrypoint
-├── leo_backend.py                  # Backend entrypoint invoked by Tauri / Launch_LEO.vbs
-├── Launch_LEO.vbs                  # Windows production launcher (starts Tauri HUD shell)
+├── leo_backend.py                  # Backend entrypoint invoked by Tauri / launch_leo.vbs
+├── launch_leo.vbs                  # Windows silent launcher (starts Tauri HUD or focuses Control Panel)
+├── stop_leo.vbs                    # Windows silent shutdown (graceful power down + process sweep)
 ├── leo_frontend.html               # Dynamic Island pill + 6-view dashboard UI
+├── workspace.html                  # Full-screen multi-thread chat Workspace UI
+├── control_panel.html              # Mothership Control Panel UI
 ├── requirements.txt                # Python dependencies
 ├── test_agent.py                   # Agent smoke test script
+├── test_control_panel.py           # Control Panel & settings_service unit tests
 ├── core/                           # Backward-compatibility adapters
 │   ├── __init__.py
 │   ├── ai_agent.py                 # Redirects to services.agent_service
@@ -62,10 +69,12 @@ LEO/
 │   ├── __init__.py
 │   ├── agent_service.py            # Groq LPU streaming, tool calling & memory
 │   ├── audio_service.py            # Edge TTS streaming + pyttsx3 fallback
+│   ├── chat_store.py               # SQLite chat thread & message persistence
 │   ├── hud_events.py               # SSE HUD event bus
 │   ├── productivity_service.py     # Tasks, reminders & activity feed store
 │   ├── quick_action_service.py     # Allowlisted app/web/folder/volume shortcuts
 │   ├── server_service.py           # Flask REST/SSE API & window geometry controller
+│   ├── settings_service.py         # Hot-reload runtime settings & .env persistence
 │   ├── speech_service.py           # openWakeWord listener & global hotkey hooks
 │   ├── state_service.py            # Thread-safe assistant state machine
 │   ├── system_service.py           # OS automation, psutil telemetry & Spotify
@@ -122,7 +131,7 @@ cd src-tauri
 cargo build --release --features custom-protocol
 ```
 
-Then launch silently from the repository root by double-clicking `Launch_LEO.vbs` (or running `leo-tauri\src-tauri\target\release\leo-hud.exe`).
+Then launch silently from the repository root by double-clicking `launch_leo.vbs` (or running `leo-tauri\src-tauri\target\release\leo-hud.exe`). If L.E.O. is already running, `launch_leo.vbs` opens/focuses the Mothership Control Panel. Use `stop_leo.vbs` for a silent shutdown.
 
 > Note: `leo-tauri/src-tauri/src/lib.rs` supports `LEO_TAURI_PYTHON`, `LEO_TAURI_APP_DIR`, `LEO_TAURI_BACKEND_URL`, and `LEO_TAURI_NO_SPAWN=1` environment overrides if your Python executable or directory differs from the defaults.
 
@@ -132,6 +141,12 @@ Then launch silently from the repository root by double-clicking `Launch_LEO.vbs
 python main.py
 ```
 
+### 5. Running Tests
+
+```bash
+python -m unittest test_control_panel.py
+```
+
 ---
 
 ## Backend API Endpoints (`services/server_service.py`)
@@ -139,7 +154,9 @@ python main.py
 | Category | Endpoints |
 | :--- | :--- |
 | **UI & HUD** | `GET /`, `GET /crest`, `GET /hud`, `GET /get_hud_status`, `GET /hud_events`, `POST /resize_hud` |
-| **AI & Vision** | `POST /process_command`, `POST /stream_command`, `POST /trigger_vision` |
+| **AI, Voice & Vision** | `POST /process_command`, `POST /stream_command`, `POST /ptt_start`, `POST /ptt_stop`, `POST /trigger_vision` |
+| **Workspace & Chats** | `GET /workspace`, `GET/POST /api/chats`, `GET/PATCH/DELETE /api/chats/<session_id>` |
+| **Control Panel** | `GET /control`, `GET /api/control/state`, `POST /api/control/settings`, `POST /api/control/test_voice`, `POST /api/control/fleet` |
 | **Quick Actions** | `GET /quick_actions/catalog`, `POST /quick_actions/execute` |
 | **Productivity** | `GET/POST /tasks`, `POST /tasks/<id>/complete`, `POST /tasks/<id>/reopen`, `DELETE /tasks/<id>`, `GET/POST /reminders`, `DELETE /reminders/<id>`, `GET /activity`, `POST /activity/clear`, `POST /activity/focus` |
 | **System Telemetry** | `GET /get_telemetry`, `GET /system_metrics` |

@@ -33,6 +33,9 @@ MAX_CONVERSATION_HISTORY: int = int(os.getenv("MAX_CONVERSATION_HISTORY", "10"))
 # ==============================================================================
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+# Mothership operations flag: screen-vision pipeline master switch (editable
+# at runtime from the Control Panel; gates direct vision triggers only).
+VISION_ENABLED: bool = os.getenv("VISION_ENABLED", "True").lower() in ("true", "1", "yes")
 
 # ==============================================================================
 # SPOTIFY API CONFIGURATION
@@ -55,6 +58,11 @@ FRONTEND_TEMPLATE: str = "leo_frontend.html"
 TTS_VOICE: str = os.getenv("TTS_VOICE", "en-GB-RyanNeural").strip()
 TTS_RATE: str = os.getenv("TTS_RATE", "+10%").strip()
 TTS_PITCH: str = os.getenv("TTS_PITCH", "-3Hz").strip()
+# Expanded-HUD smart summary speech (speak opening sentences + one handoff
+# cue instead of reading the full structured answer aloud).
+AUTO_SUMMARY_SPEECH: bool = os.getenv("AUTO_SUMMARY_SPEECH", "True").lower() in ("true", "1", "yes")
+# Pre-cached JARVIS starter cues master switch (butler persona only).
+STARTER_CUES_ENABLED: bool = os.getenv("STARTER_CUES_ENABLED", "True").lower() in ("true", "1", "yes")
 SPEECH_ENERGY_THRESHOLD: int = int(os.getenv("SPEECH_ENERGY_THRESHOLD", "150"))
 SPEECH_DYNAMIC_ENERGY: bool = os.getenv("SPEECH_DYNAMIC_ENERGY", "False").lower() in ("true", "1", "yes")
 

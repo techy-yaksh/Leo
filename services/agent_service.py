@@ -8,6 +8,7 @@ Orchestrates dual-API AI capabilities:
 """
 
 import json
+import os
 from typing import Any, Callable, Generator
 from groq import Groq
 
@@ -32,6 +33,38 @@ if config.GROQ_API_KEY and "your_" not in config.GROQ_API_KEY.lower():
         groq_client = None
 
 conversation_history: list[dict[str, Any]] = []
+
+
+def load_conversation_context(messages: list[dict]) -> None:
+    """Workspace sync: replace in-memory history with the persisted thread's
+    recent turns. Call BEFORE the current user turn is appended (the streaming
+    pipeline appends the incoming user input itself), so no duplicate turn."""
+    global conversation_history
+    turns: list[dict[str, Any]] = []
+    for m in messages or []:
+        role = (m.get("role") or "").strip()
+        content = (m.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            turns.append({"role": role, "content": content})
+    conversation_history = turns[-config.MAX_CONVERSATION_HISTORY:]
+
+
+def refresh_clients() -> bool:
+    """Mothership hot-reload: (re)build the Groq client from the live config
+    key without restarting Python. Returns True when a client is active."""
+    global groq_client
+    key = (getattr(config, "GROQ_API_KEY", "") or os.environ.get("GROQ_API_KEY", "") or "").strip()
+    if not key or "your_" in key.lower():
+        groq_client = None
+        return False
+    try:
+        groq_client = Groq(api_key=key)
+        print(f"[Groq Client] Re-initialized for hot-reload (model: {config.GROQ_MODEL}).")
+        return True
+    except Exception as e:
+        print(f"[Groq Init Error]: {e}")
+        groq_client = None
+        return False
 
 # ============================================================================
 # PERSONA PROMPT BUILDER

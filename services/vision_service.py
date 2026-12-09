@@ -33,6 +33,19 @@ except ImportError:
     HAS_GENAI = False
 
 
+def refresh_clients() -> bool:
+    """Mothership hot-reload hook. The Gemini client is constructed per
+    request from config.GEMINI_API_KEY (no long-lived cache), so a config
+    refresh is inherently immediate; this validates the current key state.
+    Returns True when a Gemini key is configured."""
+    key = (getattr(config, "GEMINI_API_KEY", "") or os.environ.get("GEMINI_API_KEY", "") or "").strip()
+    if key:
+        print("[Vision Pipeline] Gemini key hot-reload confirmed (client built per request).")
+        return True
+    print("[Vision Pipeline] No GEMINI_API_KEY set; Groq Vision fallback will be used.")
+    return False
+
+
 # ============================================================================
 # PHASE 4.1 & 4.2: STANDALONE SCREEN CAPTURE FUNCTION (MSS -> PIL -> BASE64)
 # ============================================================================
