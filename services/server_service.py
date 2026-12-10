@@ -40,8 +40,15 @@ from services import settings_service
 # Suppress Werkzeug HTTP request logging
 logging.getLogger('werkzeug').setLevel(logging.ERROR)
 
-# Initialize Flask application pointing to project base directory
-app = Flask(__name__, template_folder=str(config.BASE_DIR))
+# Initialize Flask application pointing to project base directory.
+# Static assets (Workspace CSS/JS) live in <base>/static and are served at
+# /static/<path> so workspace.html stays a small, cacheable shell.
+app = Flask(
+    __name__,
+    template_folder=str(config.BASE_DIR),
+    static_folder=str(config.BASE_DIR / "static"),
+    static_url_path="/static",
+)
 
 # Window handle and UI expansion state
 window_instance: Any = None

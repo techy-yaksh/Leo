@@ -128,13 +128,25 @@ class WorkspaceApiTests(unittest.TestCase):
     # ==========================================================================
     # Page + REST
     # ==========================================================================
-    def test_07_workspace_page_served(self):
+    def test_07_workspace_page_and_assets_served(self):
         resp = self.client.get("/workspace")
         self.assertEqual(resp.status_code, 200)
         body = resp.get_data(as_text=True)
-        self.assertIn("L.E.O. Workspace", body)
-        self.assertIn("/api/chats", body)
-        self.assertIn("/stream_command", body)
+        self.assertIn("WORKSPACE", body)
+        self.assertIn("/static/workspace.css", body)
+        self.assertIn("/static/workspace.js", body)
+
+        css = self.client.get("/static/workspace.css")
+        self.assertEqual(css.status_code, 200)
+        css_body = css.get_data(as_text=True)
+        self.assertIn("--bg-canvas", css_body)
+        self.assertIn("#17191e", css_body)
+
+        js = self.client.get("/static/workspace.js")
+        self.assertEqual(js.status_code, 200)
+        js_body = js.get_data(as_text=True)
+        self.assertIn("/api/chats", js_body)
+        self.assertIn("/stream_command", js_body)
 
     def test_08_chats_rest_verbs(self):
         resp = self.client.get("/api/chats")
