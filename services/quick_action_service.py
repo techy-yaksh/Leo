@@ -134,6 +134,7 @@ def _build_registry() -> None:
     _register("vol_up", lambda: set_system_volume(_current_volume() + 10))
     _register("vol_down", lambda: set_system_volume(_current_volume() - 10))
     _register("vol_mute", _toggle_mute)
+    _register("open_workspace", _open_workspace)
 
 
 def _current_volume() -> int:
@@ -149,6 +150,15 @@ def _current_volume() -> int:
         return round(volume.GetMasterVolumeLevelScalar() * 100)
     except Exception:
         return 50
+
+
+def _open_workspace() -> str:
+    """Publish the open_workspace intent so the shell opens Window 3."""
+    from services import settings_service
+    result = settings_service.fleet_action("open_chat_workspace")
+    if not result.get("ok"):
+        raise RuntimeError(result.get("message", "Could not open the Workspace."))
+    return result.get("message", "Opening Workspace.")
 
 
 def _toggle_mute() -> str:
@@ -298,6 +308,7 @@ def get_catalog() -> dict[str, Any]:
         {"id": "folder_projects", "label": "Projects"},
     ]
     controls = [
+        {"id": "open_workspace", "label": "Open Workspace"},
         {"id": "vol_up", "label": "Volume Up"},
         {"id": "vol_down", "label": "Volume Down"},
         {"id": "vol_mute", "label": "Mute / Unmute"},

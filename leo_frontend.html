@@ -373,6 +373,28 @@
         .pill-gear svg { width: 13px; height: 13px; }
         .pill-gear:hover { color: #f2f4f8; background: rgba(255, 255, 255, 0.09); }
 
+        /* Workspace trigger (chat/window). Same footprint as the gear so the
+           220x38 pill keeps its status text unclipped. */
+        .pill-workspace {
+            flex: none;
+            width: 22px;
+            height: 22px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            margin: 0 -2px 0 0;
+            color: var(--text-3);
+            background: transparent;
+            border: none;
+            border-radius: 50%;
+            cursor: pointer;
+            pointer-events: auto;
+            transition: color 0.15s ease, background 0.15s ease;
+        }
+        .pill-workspace svg { width: 13px; height: 13px; }
+        .pill-workspace:hover { color: #f2f4f8; background: rgba(255, 255, 255, 0.09); }
+
         /* Resting accent height is quieter; it grows a touch when active. */
         .hud-card[data-state="listening"] .pill-accent,
         .hud-card[data-state="thinking"] .pill-accent,
@@ -2042,6 +2064,15 @@
                         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
                     </svg>
                 </button>
+                <!-- Full-screen Workspace trigger: one click, same fleet intent
+                     as the Control Panel's Workspace button. -->
+                <button class="pill-workspace" id="pill-workspace" title="Open Workspace" aria-label="Open Workspace">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/>
+                        <path d="M3.5 8.5h17"/>
+                        <path d="M7 12.5h6M7 15.5h9"/>
+                    </svg>
+                </button>
             </div>
         </div>
 
@@ -2520,6 +2551,23 @@
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ action: 'open_control_panel' })
+                    });
+                } catch (err) { /* shell may be absent (pywebview mode) — silent no-op */ }
+            });
+        }
+
+        /* Workspace trigger: one click opens Window 3 via the same fleet
+           endpoint; stopPropagation keeps click-to-expand/drag untouched. */
+        const pillWorkspace = document.getElementById('pill-workspace');
+        if (pillWorkspace) {
+            pillWorkspace.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                try {
+                    await fetch('/api/control/fleet', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'open_chat_workspace' })
                     });
                 } catch (err) { /* shell may be absent (pywebview mode) — silent no-op */ }
             });
@@ -4177,6 +4225,7 @@
             volup: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>',
             voldown: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="M16.5 9.5a4 4 0 0 1 0 5"/>',
             mute: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>',
+            workspace: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 8.5h17"/><path d="M7 12.5h6M7 15.5h9"/>',
             custom: '<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/>'
         };
 
@@ -4219,6 +4268,7 @@
             if (id === 'vol_up') return 'volup';
             if (id === 'vol_down') return 'voldown';
             if (id === 'vol_mute') return 'mute';
+            if (id === 'open_workspace') return 'workspace';
             return 'custom';
         }
 
