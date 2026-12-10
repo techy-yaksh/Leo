@@ -8,58 +8,86 @@
 </head>
 <body>
 
-    <!-- ================= Sidebar ================= -->
-    <aside class="sidebar">
-        <div class="side-head">
-            <div class="brand">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                    <circle cx="12" cy="12" r="9" stroke-dasharray="41 15.7" stroke-linecap="round"/>
-                    <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>
-                </svg>
-                <div>
-                    <div class="name">L.E.O.</div>
-                    <div class="sub">WORKSPACE</div>
-                </div>
-            </div>
-            <button class="btn-new" id="btn-new">+ New Chat</button>
-        </div>
-        <div class="side-search">
-            <input id="chat-search" type="text" placeholder="Search threads…" autocomplete="off" spellcheck="false" />
-        </div>
-        <div class="threads" id="threads"></div>
-        <div class="side-foot">
-            <button class="btn-control" id="btn-control">Mothership Control Panel</button>
-        </div>
-    </aside>
-
-    <!-- ================= Main stage ================= -->
-    <main class="stage">
-        <header class="topbar">
-            <button class="topbar-toggle" id="sidebar-toggle" title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded="true">
+    <!-- ================= Frameless titlebar (full width, 44px) ================= -->
+    <header class="titlebar" id="titlebar" data-tauri-drag-region>
+        <div class="tb-left" data-tauri-drag-region>
+            <button class="tb-icon" id="sidebar-toggle" title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/>
                     <path d="M9.5 4.5v15"/>
                 </svg>
             </button>
-            <div class="topbar-title" id="thread-title"></div>
-        </header>
+            <span class="tb-title" id="thread-title">New Thread</span>
+            <span class="tb-count" id="msg-count">0</span>
+        </div>
 
-        <div class="messages" id="messages"></div>
+        <!-- 260px safe zone: the floating 220x38 Island Pill sits here. -->
+        <div class="tb-center" data-tauri-drag-region aria-hidden="true"></div>
 
-        <div class="composer-wrap">
-            <div class="composer">
-                <textarea id="input" rows="1" placeholder="Message L.E.O. — Enter to send, Shift+Enter for a new line"></textarea>
-                <div class="composer-row">
-                    <label class="read-toggle">
-                        <input type="checkbox" id="read-aloud" /> Read replies aloud
-                    </label>
-                    <button class="cbtn mic" id="btn-mic" title="Hold to talk (push-to-talk)">Mic</button>
-                    <button class="cbtn" id="btn-stop" hidden>Stop</button>
-                    <button class="cbtn primary" id="btn-send">Send</button>
-                </div>
+        <div class="tb-right">
+            <button class="tb-action" id="btn-export" title="Export this thread as Markdown">Export .md</button>
+            <button class="tb-action" id="btn-control-top" title="Open Mothership Control Panel">Control Panel</button>
+            <div class="caption-group">
+                <button class="caption-btn" id="win-min" title="Minimize" aria-label="Minimize">
+                    <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5h6" stroke="currentColor" stroke-width="1.2"/></svg>
+                </button>
+                <button class="caption-btn" id="win-max" title="Maximize / Restore" aria-label="Maximize or restore">
+                    <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="2.2" y="2.2" width="5.6" height="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+                </button>
+                <button class="caption-btn close" id="win-close" title="Close" aria-label="Close">
+                    <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.4 2.4l5.2 5.2M7.6 2.4L2.4 7.6" stroke="currentColor" stroke-width="1.2"/></svg>
+                </button>
             </div>
         </div>
-    </main>
+    </header>
+
+    <div class="app-body">
+        <!-- ================= Sidebar ================= -->
+        <aside class="sidebar" id="sidebar">
+            <div class="side-head">
+                <div class="brand">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" stroke-dasharray="41 15.7" stroke-linecap="round"/>
+                        <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>
+                    </svg>
+                    <div>
+                        <div class="name">L.E.O.</div>
+                        <div class="sub">OBSIDIAN STUDIO</div>
+                    </div>
+                </div>
+                <button class="btn-new" id="btn-new" title="New thread (Ctrl+N)">
+                    <span class="plus">+</span> New Thread <kbd>Ctrl N</kbd>
+                </button>
+            </div>
+            <div class="side-search">
+                <input id="chat-search" type="text" placeholder="Search threads…  (Ctrl K)" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="threads" id="threads"></div>
+            <div class="side-foot">
+                <button class="btn-control" id="btn-control">Mothership Control Panel</button>
+                <div class="core-status"><span class="core-dot"></span> Core Online</div>
+            </div>
+        </aside>
+
+        <!-- ================= Main stage ================= -->
+        <main class="stage">
+            <div class="messages" id="messages"></div>
+
+            <div class="composer-wrap">
+                <div class="composer">
+                    <textarea id="input" rows="1" placeholder="Message L.E.O. — ask anything"></textarea>
+                    <div class="composer-row">
+                        <span class="kbd-hint"><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline</span>
+                        <label class="read-toggle">
+                            <input type="checkbox" id="read-aloud" /> Read replies aloud
+                        </label>
+                        <button class="cbtn mic" id="btn-mic" title="Hold to talk (push-to-talk)">Mic</button>
+                        <button class="cbtn send" id="btn-send">Send</button>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
 
     <script src="/static/workspace.js"></script>
 </body>

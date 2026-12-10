@@ -132,7 +132,7 @@ class WorkspaceApiTests(unittest.TestCase):
         resp = self.client.get("/workspace")
         self.assertEqual(resp.status_code, 200)
         body = resp.get_data(as_text=True)
-        self.assertIn("WORKSPACE", body)
+        self.assertIn("L.E.O.", body)
         self.assertIn("/static/workspace.css", body)
         self.assertIn("/static/workspace.js", body)
 
@@ -140,7 +140,7 @@ class WorkspaceApiTests(unittest.TestCase):
         self.assertEqual(css.status_code, 200)
         css_body = css.get_data(as_text=True)
         self.assertIn("--bg-canvas", css_body)
-        self.assertIn("#17191e", css_body)
+        self.assertIn("#13161c", css_body)
 
         js = self.client.get("/static/workspace.js")
         self.assertEqual(js.status_code, 200)
@@ -273,6 +273,52 @@ class WorkspaceApiTests(unittest.TestCase):
         _, kwargs = intent_mock.call_args
         self.assertFalse(kwargs["speak_response"])
         self.assertTrue(kwargs["expanded"])
+        self.assertFalse(kwargs["mutate_state"])
+
+    # ==========================================================================
+    # Isolation: pill chatter stays on the pill; workspace never touches HUD state
+    # ==========================================================================
+    def test_14_pill_without_session_does_not_persist(self):
+        with mock.patch.object(server_service, "execute_intent", return_value="Pong.") as intent_mock:
+            resp = self.client.post("/process_command", json={"command": "ping"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertIsNone(resp.get_json()["session_id"])
+        self.assertTrue(intent_mock.call_args.kwargs["mutate_state"])
+        self.assertEqual(chat_store.list_sessions(), [])
+        self.assertEqual(self._chat_events(), [])
+
+    def test_15_workspace_stream_does_not_touch_hud_state(self):
+        FakeSpeechSession.instances = []
+        session = chat_store.create_session()
+        with mock.patch.object(server_service, "process_agent_command_stream", side_effect=fake_stream), \
+             mock.patch.object(server_service, "SpeechSession", FakeSpeechSession), \
+             mock.patch.object(server_service.state_machine, "transition_to") as trans_mock, \
+             mock.patch.object(server_service.state_machine, "update_dialogue") as dialog_mock:
+            resp = self.client.post("/stream_command", json={
+                "command": "Explain gravity",
+                "session_id": session["id"],
+                "source": "workspace",
+            })
+            resp.get_data()
+        self.assertEqual(resp.status_code, 200)
+        trans_mock.assert_not_called()
+        dialog_mock.assert_not_called()
+        # Chat history still recorded for the workspace thread.
+        self.assertEqual(len(chat_store.get_messages(session["id"])), 2)
+
+    def test_16_workspace_process_does_not_touch_hud_state(self):
+        session = chat_store.create_session()
+        with mock.patch.object(server_service.state_machine, "transition_to") as trans_mock, \
+             mock.patch.object(server_service.state_machine, "update_dialogue") as dialog_mock, \
+             mock.patch.object(server_service, "process_agent_command", return_value="Answer."):
+            resp = self.client.post("/process_command", json={
+                "command": "hello workspace",
+                "session_id": session["id"],
+                "source": "workspace",
+            })
+        self.assertEqual(resp.status_code, 200)
+        trans_mock.assert_not_called()
+        dialog_mock.assert_not_called()
 
 
 if __name__ == "__main__":

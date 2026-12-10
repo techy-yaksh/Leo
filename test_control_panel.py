@@ -232,6 +232,14 @@ class ControlPanelTests(unittest.TestCase):
         self.assertIn("open_workspace", types)
         self.assertNotIn("hud_toggle", types)
 
+    def test_16_fleet_workspace_caption_actions(self):
+        for action in ("workspace_minimize", "workspace_toggle_maximize", "workspace_close"):
+            self.pub_mock.reset_mock()
+            resp = self.client.post("/api/control/fleet", json={"action": action})
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(resp.get_json()["ok"])
+            self.assertEqual(self.pub_mock.call_args.args[0], action)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

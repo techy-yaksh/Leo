@@ -1,6 +1,6 @@
 /* ==========================================================================
-   L.E.O. WORKSPACE — client logic
-   Vanilla JS, no dependencies. Markdown renderer is offline-safe (no CDN).
+   L.E.O. WORKSPACE — Obsidian Studio client
+   Vanilla JS, no dependencies. Offline-safe Markdown renderer (no CDN).
    ========================================================================== */
 
 const $ = (id) => document.getElementById(id);
@@ -9,14 +9,42 @@ const messagesEl = $('messages');
 const threadsEl = $('threads');
 const inputEl = $('input');
 const sendBtn = $('btn-send');
-const stopBtn = $('btn-stop');
 const micBtn = $('btn-mic');
 const threadTitleEl = $('thread-title');
+const msgCountEl = $('msg-count');
+const searchEl = $('chat-search');
 
 const BRAND_SVG =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">' +
     '<circle cx="12" cy="12" r="9" stroke-dasharray="41 15.7" stroke-linecap="round"/>' +
     '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg>';
+
+const STARTERS = [
+    {
+        title: 'System Architecture & Code',
+        desc: 'Design modules, APIs and clean implementations.',
+        prompt: 'Design a clean architecture for a desktop AI assistant: modules, data flow and key trade-offs.',
+        icon: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 8.5h17"/><path d="M7 12.5h6M7 15.5h9"/>'
+    },
+    {
+        title: 'Deep Concept Breakdown',
+        desc: 'Explain a hard topic from first principles.',
+        prompt: 'Explain how streaming LLM responses work end to end, from tokens to rendered UI, in plain language.',
+        icon: '<path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5"/><path d="M12 7v5l3.5 2"/>'
+    },
+    {
+        title: 'Debug & Refactor',
+        desc: 'Find the fault and tighten the code.',
+        prompt: 'Here is a buggy Python function I want to refactor. Ask me for the code, then walk through the fix step by step.',
+        icon: '<path d="m9 9-4 4 4 4"/><path d="m15 9 4 4-4 4"/>'
+    },
+    {
+        title: 'Structured Comparison',
+        desc: 'Compare options in a crisp table.',
+        prompt: 'Compare SQLite, PostgreSQL and DuckDB for a local desktop app in a table: strengths, limits and best fit.',
+        icon: '<path d="M4 6h16M4 12h16M4 18h16"/><path d="M9 6v12M15 6v12"/>'
+    }
+];
 
 let SESSIONS = [];
 let ACTIVE = null;
@@ -26,8 +54,6 @@ let readAloud = false;
 
 /* ==========================================================================
    MARKDOWN RENDERER (offline-safe)
-   Headings, bold/italic, inline code, lists, blockquotes, tables and fenced
-   code cards with per-block Copy buttons.
    ========================================================================== */
 
 function escapeHtml(s) {
@@ -53,8 +79,11 @@ function inlineMd(s) {
 
 function codeCard(lang, code) {
     var label = (lang || 'code').toUpperCase();
+    var lineCount = code ? code.split('\n').length : 0;
+    var lines = lineCount + (lineCount === 1 ? ' line' : ' lines');
     return '<div class="code-card">' +
         '<div class="code-head"><span class="code-lang">' + escapeHtml(label) + '</span>' +
+        '<span class="code-meta">' + lines + '</span>' +
         '<button class="code-copy" type="button">Copy</button></div>' +
         '<pre class="code-pre"><code>' + escapeHtml(code) + '</code></pre></div>';
 }
@@ -169,7 +198,7 @@ function renderMarkdown(raw) {
 }
 
 /* ==========================================================================
-   CLIPBOARD (code cards + full reply)
+   CLIPBOARD
    ========================================================================== */
 
 function copyWithFeedback(text, btn) {
@@ -214,6 +243,13 @@ document.addEventListener('click', function (e) {
         var md = msg ? msg.querySelector('.md') : null;
         var raw = (msg && typeof msg._raw === 'string') ? msg._raw : (md ? md.innerText : '');
         if (raw) copyWithFeedback(raw, replyBtn);
+        return;
+    }
+
+    var regenBtn = target.closest('.reply-regen');
+    if (regenBtn) {
+        var targetMsg = regenBtn.closest('.msg');
+        if (targetMsg) regenerate(targetMsg);
     }
 });
 
@@ -236,6 +272,10 @@ function postJson(path, body) {
     });
 }
 
+function fleet(action) {
+    return postJson('/api/control/fleet', { action }).catch(() => {});
+}
+
 function fmtTime(ts) {
     if (!ts) return '';
     const d = new Date(ts * 1000);
@@ -247,60 +287,96 @@ function fmtTime(ts) {
 }
 
 /* ==========================================================================
-   THREADS SIDEBAR
+   THREADS SIDEBAR (grouped by date)
    ========================================================================== */
+
+const GROUP_ORDER = ['Today', 'Yesterday', 'Previous 7 Days', 'Older'];
+
+function groupFor(ts) {
+    const d = new Date(ts * 1000);
+    const now = new Date();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const t = d.getTime();
+    if (t >= startToday) return 'Today';
+    if (t >= startToday - 86400000) return 'Yesterday';
+    if (t >= startToday - 7 * 86400000) return 'Previous 7 Days';
+    return 'Older';
+}
 
 function activeTitle() {
     const s = SESSIONS.find((x) => x.id === ACTIVE);
-    return (s && s.title) || 'New Chat';
+    return (s && s.title) || 'New Thread';
 }
 
-function setThreadTitle(title) {
-    if (threadTitleEl) threadTitleEl.textContent = title || 'New Chat';
+function updateTitle() {
+    if (threadTitleEl) threadTitleEl.textContent = activeTitle();
+}
+
+function updateCount() {
+    if (!msgCountEl) return;
+    const n = messagesEl.querySelectorAll('.msg').length;
+    msgCountEl.textContent = String(n);
+}
+
+function makeThreadRow(s) {
+    const row = document.createElement('div');
+    row.className = 'thread' + (s.id === ACTIVE ? ' active' : '');
+    row.dataset.id = s.id;
+
+    const main = document.createElement('button');
+    main.className = 'thread-main';
+    const title = document.createElement('span');
+    title.className = 't-title';
+    title.textContent = s.title || 'New Thread';
+    const time = document.createElement('span');
+    time.className = 't-time';
+    time.textContent = fmtTime(s.updated_at);
+    main.appendChild(title);
+    main.appendChild(time);
+    main.addEventListener('click', () => openSession(s.id));
+
+    const actions = document.createElement('div');
+    actions.className = 'thread-actions';
+    const ren = document.createElement('button');
+    ren.className = 't-rename';
+    ren.textContent = '✎';
+    ren.title = 'Rename';
+    ren.addEventListener('click', (e) => { e.stopPropagation(); startRename(row, s); });
+    const del = document.createElement('button');
+    del.className = 't-del';
+    del.textContent = '×';
+    del.title = 'Delete';
+    del.addEventListener('click', (e) => { e.stopPropagation(); deleteSession(s.id); });
+    actions.appendChild(ren);
+    actions.appendChild(del);
+
+    row.appendChild(main);
+    row.appendChild(actions);
+    return row;
 }
 
 function renderThreads() {
-    const q = ($('chat-search').value || '').toLowerCase().trim();
+    const q = (searchEl.value || '').toLowerCase().trim();
     threadsEl.innerHTML = '';
-    SESSIONS
-        .filter((s) => !q || (s.title || '').toLowerCase().includes(q))
-        .forEach((s) => {
-            const row = document.createElement('div');
-            row.className = 'thread' + (s.id === ACTIVE ? ' active' : '');
-            row.dataset.id = s.id;
 
-            const main = document.createElement('button');
-            main.className = 'thread-main';
-            const title = document.createElement('span');
-            title.className = 't-title';
-            title.textContent = s.title || 'New Chat';
-            const time = document.createElement('span');
-            time.className = 't-time';
-            time.textContent = fmtTime(s.updated_at);
-            main.appendChild(title);
-            main.appendChild(time);
-            main.addEventListener('click', () => openSession(s.id));
+    const visible = SESSIONS.filter((s) => !q || (s.title || '').toLowerCase().includes(q));
+    const buckets = {};
+    visible.forEach((s) => {
+        const g = groupFor(s.updated_at || s.created_at || 0);
+        (buckets[g] = buckets[g] || []).push(s);
+    });
 
-            const actions = document.createElement('div');
-            actions.className = 'thread-actions';
-            const ren = document.createElement('button');
-            ren.className = 't-rename';
-            ren.textContent = '✎';
-            ren.title = 'Rename';
-            ren.addEventListener('click', (e) => { e.stopPropagation(); startRename(row, s); });
-            const del = document.createElement('button');
-            del.className = 't-del';
-            del.textContent = '×';
-            del.title = 'Delete';
-            del.addEventListener('click', (e) => { e.stopPropagation(); deleteSession(s.id); });
-            actions.appendChild(ren);
-            actions.appendChild(del);
+    GROUP_ORDER.forEach((group) => {
+        const items = buckets[group];
+        if (!items || !items.length) return;
+        const label = document.createElement('div');
+        label.className = 'group-label';
+        label.textContent = group;
+        threadsEl.appendChild(label);
+        items.forEach((s) => threadsEl.appendChild(makeThreadRow(s)));
+    });
 
-            row.appendChild(main);
-            row.appendChild(actions);
-            threadsEl.appendChild(row);
-        });
-    setThreadTitle(activeTitle());
+    updateTitle();
 }
 
 function startRename(row, session) {
@@ -382,25 +458,36 @@ function renderWelcome() {
     messagesEl.innerHTML = '';
     const w = document.createElement('div');
     w.className = 'welcome';
-    w.innerHTML = '<h1>L.E.O. Workspace</h1>' +
-        '<p>Ask anything — structured answers with tables, code cards and copy buttons. ' +
-        'Voice turns from the Island Pill appear here live.</p>';
-    const starters = document.createElement('div');
-    starters.className = 'starters';
-    [
-        'Summarize what you can do and my current system status.',
-        'Give me a step-by-step plan to organize my desktop.',
-        'Compare Python, Rust and TypeScript for desktop apps in a table.',
-        'Write a Python function that renames screenshots by date.'
-    ].forEach((text) => {
+
+    const hero = document.createElement('div');
+    hero.className = 'hero-emblem';
+    hero.innerHTML = BRAND_SVG;
+    w.appendChild(hero);
+
+    const h1 = document.createElement('h1');
+    h1.textContent = 'L.E.O. Workspace';
+    w.appendChild(h1);
+
+    const p = document.createElement('p');
+    p.textContent = 'Your independent thinking space. Structured answers, code cards and clean exports — voice chatter from the Island Pill stays on the Pill.';
+    w.appendChild(p);
+
+    const grid = document.createElement('div');
+    grid.className = 'starter-grid';
+    STARTERS.forEach((item) => {
         const b = document.createElement('button');
-        b.className = 'starter';
-        b.textContent = text;
-        b.addEventListener('click', () => send(text));
-        starters.appendChild(b);
+        b.className = 'starter-card';
+        b.innerHTML = '<span class="sc-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+            'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            item.icon + '</svg></span>' +
+            '<span class="sc-title">' + escapeHtml(item.title) + '</span>' +
+            '<span class="sc-desc">' + escapeHtml(item.desc) + '</span>';
+        b.addEventListener('click', () => send(item.prompt));
+        grid.appendChild(b);
     });
-    w.appendChild(starters);
+    w.appendChild(grid);
     messagesEl.appendChild(w);
+    updateCount();
 }
 
 function scrollToBottom(force) {
@@ -418,11 +505,19 @@ function addMessage(role, content) {
         head.className = 'assistant-head';
         head.innerHTML = '<span class="emblem" aria-hidden="true">' + BRAND_SVG + '</span>' +
             '<span class="who">L.E.O.</span>';
+        const actions = document.createElement('div');
+        actions.className = 'assistant-actions';
         const copyBtn = document.createElement('button');
         copyBtn.type = 'button';
         copyBtn.className = 'reply-copy';
         copyBtn.textContent = 'Copy';
-        head.appendChild(copyBtn);
+        const regenBtn = document.createElement('button');
+        regenBtn.type = 'button';
+        regenBtn.className = 'reply-regen';
+        regenBtn.textContent = 'Regenerate';
+        actions.appendChild(copyBtn);
+        actions.appendChild(regenBtn);
+        head.appendChild(actions);
 
         const md = document.createElement('div');
         md.className = 'md';
@@ -436,6 +531,7 @@ function addMessage(role, content) {
         wrap.appendChild(bubble);
     }
     messagesEl.appendChild(wrap);
+    updateCount();
     scrollToBottom(true);
     return wrap;
 }
@@ -448,6 +544,7 @@ function renderMessages(msgs) {
     }
     msgs.forEach((m) => addMessage(m.role === 'assistant' ? 'assistant' : 'user', m.content));
     scrollToBottom(true);
+    updateCount();
 }
 
 function addToolChip(wrap, text) {
@@ -459,23 +556,17 @@ function addToolChip(wrap, text) {
 }
 
 /* ==========================================================================
-   STREAMING SEND
+   STREAMING
    ========================================================================== */
 
 function setStreamingUI(streaming) {
     isStreaming = streaming;
-    sendBtn.disabled = streaming;
-    stopBtn.hidden = !streaming;
+    sendBtn.textContent = streaming ? 'Stop' : 'Send';
+    sendBtn.classList.toggle('is-stop', streaming);
 }
 
-async function send(text) {
-    text = (text || '').trim();
-    if (!text || isStreaming) return;
+async function streamReply(text) {
     const sessionId = ACTIVE;
-
-    addMessage('user', text);
-    inputEl.value = '';
-    autoGrow();
     setStreamingUI(true);
 
     const wrap = addMessage('assistant', '');
@@ -553,8 +644,63 @@ async function send(text) {
     }
 }
 
+async function send(text) {
+    text = (text || '').trim();
+    if (!text || isStreaming) return;
+    addMessage('user', text);
+    inputEl.value = '';
+    autoGrow();
+    await streamReply(text);
+}
+
+function previousUserText(msgEl) {
+    let node = msgEl.previousElementSibling;
+    while (node) {
+        if (node.classList && node.classList.contains('msg') && node.classList.contains('user')) {
+            const bubble = node.querySelector('.bubble');
+            return bubble ? bubble.textContent : '';
+        }
+        node = node.previousElementSibling;
+    }
+    return '';
+}
+
+async function regenerate(msgEl) {
+    if (isStreaming) return;
+    const prompt = previousUserText(msgEl);
+    if (!prompt) return;
+    msgEl.remove();
+    updateCount();
+    await streamReply(prompt);
+}
+
 /* ==========================================================================
-   COMPOSER + SIDEBAR
+   EXPORT
+   ========================================================================== */
+
+async function exportThread() {
+    if (!ACTIVE) return;
+    try {
+        const d = await api('/api/chats/' + ACTIVE);
+        const title = (d.session && d.session.title) || 'L.E.O. Thread';
+        let out = '# ' + title + '\n\n';
+        (d.messages || []).forEach((m) => {
+            out += (m.role === 'user' ? '## You\n\n' : '## L.E.O.\n\n') + m.content + '\n\n';
+        });
+        const blob = new Blob([out], { type: 'text/markdown;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = (title.replace(/[^\w\- ]+/g, '').trim().slice(0, 60).replace(/\s+/g, '_') || 'leo-thread') + '.md';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) { /* export is best-effort */ }
+}
+
+/* ==========================================================================
+   COMPOSER + SIDEBAR + TITLEBAR
    ========================================================================== */
 
 function autoGrow() {
@@ -569,13 +715,21 @@ inputEl.addEventListener('keydown', (e) => {
         send(inputEl.value);
     }
 });
-sendBtn.addEventListener('click', () => send(inputEl.value));
-stopBtn.addEventListener('click', () => { if (abortCtl) abortCtl.abort(); });
-$('btn-new').addEventListener('click', newChat);
-$('btn-control').addEventListener('click', () => {
-    postJson('/api/control/fleet', { action: 'open_control_panel' }).catch(() => {});
+sendBtn.addEventListener('click', () => {
+    if (isStreaming) {
+        if (abortCtl) abortCtl.abort();
+    } else {
+        send(inputEl.value);
+    }
 });
-$('chat-search').addEventListener('input', renderThreads);
+$('btn-new').addEventListener('click', newChat);
+$('btn-export').addEventListener('click', exportThread);
+$('btn-control').addEventListener('click', () => fleet('open_control_panel'));
+$('btn-control-top').addEventListener('click', () => fleet('open_control_panel'));
+$('win-min').addEventListener('click', () => fleet('workspace_minimize'));
+$('win-max').addEventListener('click', () => fleet('workspace_toggle_maximize'));
+$('win-close').addEventListener('click', () => fleet('workspace_close'));
+searchEl.addEventListener('input', renderThreads);
 $('read-aloud').addEventListener('change', (e) => { readAloud = !!e.target.checked; });
 
 const sidebarToggle = $('sidebar-toggle');
@@ -593,6 +747,21 @@ if (sidebarToggle) {
         if (localStorage.getItem('leo.workspace.sidebar') === '0') applySidebarState(true);
     } catch (e) {}
 }
+
+document.addEventListener('keydown', (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod) return;
+    const key = (e.key || '').toLowerCase();
+    if (key === 'n') {
+        e.preventDefault();
+        newChat();
+    } else if (key === 'k') {
+        e.preventDefault();
+        if (document.body.classList.contains('sidebar-collapsed')) applySidebarState(false);
+        searchEl.focus();
+        searchEl.select();
+    }
+});
 
 /* Push-to-talk: hold the Mic button. The recognised turn arrives via
    /hud_events chat_message (source "pill"). */

@@ -272,33 +272,38 @@ def _record_turn(session_id: str, role: str, content: str, source: str) -> None:
         print(f"[Chat Store] persist failed ({role}): {e}")
 
 
-def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_response: bool = True) -> str:
+def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_response: bool = True, mutate_state: bool = True) -> str:
     """Core intent dispatcher: routes commands to agent reasoning, audio speech, or local lifecycle actions.
 
     expanded: HUD state for this turn (True = 1280x800 expanded, structured
     answers + summary-only speech). None falls back to the live window state.
     speak_response: False suppresses TTS (Workspace silent-by-default); the
     shutdown goodbye is always spoken as part of the exit UX.
+    mutate_state: False keeps the global Island Pill HUD state untouched
+    (Workspace turns are independent and must not hijack THINKING/SPEAKING).
     """
     global window_instance, is_expanded
     if expanded is None:
         expanded = is_expanded
     read_all = any(p in user_text.lower() for p in _READ_ALL_PHRASES)
     if not user_text:
-        state_machine.transition_to(AssistantState.IDLE, "empty_command")
+        if mutate_state:
+            state_machine.transition_to(AssistantState.IDLE, "empty_command")
         return ""
 
     clean_text = user_text.translate(str.maketrans('', '', string.punctuation)).lower().strip()
     print(f"\n[Command Received]: {clean_text}")
     productivity_service.log_activity("command", "Command received")
 
-    state_machine.update_dialogue(user_text=user_text, leo_text="Analyzing...")
-    state_machine.transition_to(AssistantState.PROCESSING, "intent_dispatched")
+    if mutate_state:
+        state_machine.update_dialogue(user_text=user_text, leo_text="Analyzing...")
+        state_machine.transition_to(AssistantState.PROCESSING, "intent_dispatched")
 
     # Standby command handling
     if "sleep" in clean_text or "go to sleep" in clean_text:
         response_text = "Entering standby mode."
-        state_machine.update_dialogue(leo_text=response_text)
+        if mutate_state:
+            state_machine.update_dialogue(leo_text=response_text)
         if speak_response:
             speak(response_text, non_blocking=True)
         return response_text
@@ -306,7 +311,8 @@ def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_respon
     # Immediate shutdown command handling
     if any(k in clean_text for k in ["exit", "quit", "power down"]):
         response_text = "Powering down system. Goodbye."
-        state_machine.update_dialogue(leo_text=response_text)
+        if mutate_state:
+            state_machine.update_dialogue(leo_text=response_text)
 
         def _fast_goodbye() -> None:
             try:
@@ -350,14 +356,17 @@ def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_respon
                 "Vision analysis is disabled, Sir. Enable it from the Mothership Control Panel."
                 if expanded else "Vision analysis is disabled. Enable it in the Control Panel."
             )
-            state_machine.update_dialogue(leo_text=response_text)
+            if mutate_state:
+                state_machine.update_dialogue(leo_text=response_text)
             if speak_response:
                 speak(response_text, non_blocking=True)
             return response_text
-        state_machine.update_dialogue(leo_text="Capturing display via MSS and analyzing with Gemini 3.8 Flash...")
+        if mutate_state:
+            state_machine.update_dialogue(leo_text="Capturing display via MSS and analyzing with Gemini 3.8 Flash...")
         b64_img = capture_screen_b64()
         response_text = analyze_screen_with_gemini(user_text, b64_img=b64_img, is_expanded=expanded)
-        state_machine.update_dialogue(leo_text=response_text)
+        if mutate_state:
+            state_machine.update_dialogue(leo_text=response_text)
         spoken = summarize_for_speech(response_text) if (expanded and not read_all and config.AUTO_SUMMARY_SPEECH) else response_text
         if speak_response:
             speak(spoken, non_blocking=True)
@@ -368,7 +377,8 @@ def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_respon
     response_text = process_agent_command(user_text, is_expanded=expanded)
     print(f"[Orchestrator] Agent generated response ({len(response_text)} chars): \"{response_text[:80]}...\"")
 
-    state_machine.update_dialogue(leo_text=response_text)
+    if mutate_state:
+        state_machine.update_dialogue(leo_text=response_text)
     print("[Orchestrator] Routing response to Speech/Audio engine...")
     spoken = summarize_for_speech(response_text) if (expanded and not read_all and config.AUTO_SUMMARY_SPEECH) else response_text
     if speak_response:
@@ -391,14 +401,28 @@ def process_command():
     data = request.json or {}
     user_text = data.get('command', '').strip()
     source = (data.get('source') or 'pill').strip()
-    session_id = (data.get('session_id') or chat_store.get_or_create_active_session()['id'])
+    explicit_session = data.get('session_id')
+    # Workspace turns and explicit thread selections are persisted; Island Pill
+    # voice chatter stays on the Pill and never pollutes Workspace threads.
+    sync_chat = source == 'workspace' or bool(explicit_session)
+    session_id = explicit_session or (
+        chat_store.get_or_create_active_session()['id'] if sync_chat else None
+    )
     speak_flag = bool(data.get('speak', source != 'workspace'))
     expanded = True if source == 'workspace' else None
 
-    _load_session_context(session_id)
-    _record_turn(session_id, 'user', user_text, source)
-    response = execute_intent(user_text, expanded=expanded, speak_response=speak_flag)
-    _record_turn(session_id, 'assistant', response or '', source)
+    if sync_chat:
+        _load_session_context(session_id)
+        _record_turn(session_id, 'user', user_text, source)
+    # Workspace runs on its own track: never mutate the Island Pill HUD state.
+    response = execute_intent(
+        user_text,
+        expanded=expanded,
+        speak_response=speak_flag,
+        mutate_state=source != 'workspace',
+    )
+    if sync_chat:
+        _record_turn(session_id, 'assistant', response or '', source)
     return jsonify({"response": response, "session_id": session_id})
 
 
@@ -441,7 +465,14 @@ def stream_command():
         return jsonify({"error": "No command provided"}), 400
 
     source = (data.get('source') or 'pill').strip()
-    session_id = (data.get('session_id') or chat_store.get_or_create_active_session()['id'])
+    explicit_session = data.get('session_id')
+    # Only Workspace turns (or an explicitly selected thread) touch chat_store.
+    sync_chat = source == 'workspace' or bool(explicit_session)
+    session_id = explicit_session or (
+        chat_store.get_or_create_active_session()['id'] if sync_chat else None
+    )
+    # Workspace runs independently: it must not hijack the Island Pill HUD state.
+    mutate_state = source != 'workspace'
     speak_flag = bool(data.get('speak', source != 'workspace'))
 
     # HUD state for this turn: workspace is always structured/expanded; the
@@ -461,22 +492,29 @@ def stream_command():
 
     # Intercept exit or sleep commands without streaming
     if any(k in clean_text for k in ["exit", "quit", "power down", "sleep", "go to sleep"]):
-        _load_session_context(session_id)
-        _record_turn(session_id, 'user', user_text, source)
-        resp = execute_intent(user_text, expanded=expanded, speak_response=speak_flag)
-        _record_turn(session_id, 'assistant', resp or '', source)
+        if sync_chat:
+            _load_session_context(session_id)
+            _record_turn(session_id, 'user', user_text, source)
+        resp = execute_intent(
+            user_text, expanded=expanded, speak_response=speak_flag,
+            mutate_state=mutate_state,
+        )
+        if sync_chat:
+            _record_turn(session_id, 'assistant', resp or '', source)
         def single_event():
             yield f"data: {json.dumps({'type': 'final', 'data': resp})}\n\n"
         return Response(single_event(), mimetype='text/event-stream')
 
     def generate_events() -> Generator[str, None, None]:
-        state_machine.transition_to(AssistantState.PROCESSING, "sse_stream_started")
-        state_machine.update_dialogue(user_text=user_text, leo_text="")
+        if mutate_state:
+            state_machine.transition_to(AssistantState.PROCESSING, "sse_stream_started")
+            state_machine.update_dialogue(user_text=user_text, leo_text="")
 
         # Chat thread sync: load prior turns into agent memory BEFORE the
         # current user turn is persisted (the agent appends the input itself).
-        _load_session_context(session_id)
-        _record_turn(session_id, 'user', user_text, source)
+        if sync_chat:
+            _load_session_context(session_id)
+            _record_turn(session_id, 'user', user_text, source)
 
         # STAGE C2: Streaming TTS. Begin speaking as soon as the first complete
         # sentence arrives instead of waiting for the entire LLM response. The
@@ -518,7 +556,8 @@ def stream_command():
                         _lat_log("first LLM token", t_cmd)
                     full_response_parts.append(event["data"])
                     current_accumulated = "".join(full_response_parts)
-                    state_machine.update_dialogue(leo_text=current_accumulated)
+                    if mutate_state:
+                        state_machine.update_dialogue(leo_text=current_accumulated)
 
                     # Accumulate and feed complete sentences as they arrive.
                     sentence_buffer += event["data"]
@@ -575,7 +614,7 @@ def stream_command():
             # disconnects mid-stream (GeneratorExit) — partial replies are
             # still worth keeping in the thread.
             reply = "".join(full_response_parts).strip()
-            if reply:
+            if sync_chat and reply:
                 _record_turn(session_id, 'assistant', reply, source)
 
         complete_response = "".join(full_response_parts)

@@ -924,6 +924,33 @@ fn spawn_hud_events_watcher(window: tauri::WebviewWindow, backend: tauri::Url, a
                         log_line("open_workspace received");
                         open_workspace_window(&app2);
                     }
+                    "workspace_minimize" => {
+                        // Custom caption control: frameless Workspace minimise.
+                        log_line("workspace_minimize received");
+                        if let Some(w) = app2.get_webview_window("workspace") {
+                            let _ = w.minimize();
+                        }
+                    }
+                    "workspace_toggle_maximize" => {
+                        // Custom caption control: restore <-> maximise.
+                        log_line("workspace_toggle_maximize received");
+                        if let Some(w) = app2.get_webview_window("workspace") {
+                            let is_max = w.is_maximized().unwrap_or(false);
+                            if is_max {
+                                let _ = w.unmaximize();
+                            } else {
+                                let _ = w.maximize();
+                            }
+                        }
+                    }
+                    "workspace_close" => {
+                        // Custom caption control: close the Workspace window only
+                        // (the Island Pill and backend keep running).
+                        log_line("workspace_close received");
+                        if let Some(w) = app2.get_webview_window("workspace") {
+                            let _ = w.close();
+                        }
+                    }
                     "hud_exit" => {
                         // Clean application exit on the main thread. RunEvent::Exit
                         // then runs shutdown_backend_child() (Job Object closes ->
@@ -1041,8 +1068,8 @@ fn open_control_panel(app: AppHandle) {
 // WORKSPACE — full-screen chat window (Window 3)
 // ============================================================================
 // Claude/ChatGPT-style conversation app: 1360x860, centred, resizable,
-// decorated and MAXIMIZED. Completely separate from the frameless pill and
-// the 1160x760 control panel.
+// frameless (custom Obsidian titlebar) and MAXIMIZED. Completely separate from
+// the frameless pill and the 1160x760 control panel.
 
 fn open_workspace_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("workspace") {
@@ -1065,12 +1092,12 @@ fn open_workspace_window(app: &AppHandle) {
             .title("L.E.O. — Workspace")
             .inner_size(1360.0, 860.0)
             .min_inner_size(980.0, 640.0)
-            .decorations(true)
+            .decorations(false)
             .resizable(true)
             .maximized(true)
             .build()
         {
-            Ok(_) => log_line("workspace window created (1360x860, maximized, decorated)"),
+            Ok(_) => log_line("workspace window created (1360x860, maximized, frameless)"),
             Err(e) => log_line(&format!("workspace build failed: {e}")),
         }
     });

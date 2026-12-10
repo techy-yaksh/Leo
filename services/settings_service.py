@@ -373,6 +373,17 @@ _FLEET_ACTIONS = (
     "center_pill",
     "launch_spatial",
     "open_chat_workspace",
+    "workspace_minimize",
+    "workspace_toggle_maximize",
+    "workspace_close",
+)
+
+# Frameless Workspace caption controls: broadcast-only intents consumed by the
+# Tauri shell's /hud_events watcher.
+_WORKSPACE_WINDOW_ACTIONS = (
+    "workspace_minimize",
+    "workspace_toggle_maximize",
+    "workspace_close",
 )
 
 
@@ -440,6 +451,10 @@ def fleet_action(action: str, params: Optional[dict] = None) -> dict:
 
     if action == "launch_spatial":
         return _launch_spatial()
+
+    if action in _WORKSPACE_WINDOW_ACTIONS:
+        publish_hud_event(action, {})
+        return {"ok": True, "message": f"{action} intent published."}
 
     # open_chat_workspace: the full-screen Workspace is its own native window;
     # the shell opens/focuses it on this intent.
