@@ -225,12 +225,12 @@ class ControlPanelTests(unittest.TestCase):
         resp = self.client.post("/api/control/fleet", json={"action": "self_destruct"})
         self.assertEqual(resp.status_code, 400)
 
-    def test_15_fleet_open_chat_workspace_publishes_toggle(self):
+    def test_15_fleet_open_chat_workspace_publishes_open_workspace(self):
         resp = self.client.post("/api/control/fleet", json={"action": "open_chat_workspace"})
         self.assertEqual(resp.status_code, 200)
         types = [c.args[0] for c in self.pub_mock.call_args_list]
-        self.assertIn("hud_visibility", types)
-        self.assertIn("hud_toggle", types)
+        self.assertIn("open_workspace", types)
+        self.assertNotIn("hud_toggle", types)
 
 
 if __name__ == "__main__":

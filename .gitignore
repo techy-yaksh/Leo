@@ -40,6 +40,7 @@ venv.bak/
 
 # Runtime state stores
 productivity.json
+data/
 
 # Operating system files
 Thumbs.db
