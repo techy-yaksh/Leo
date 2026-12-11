@@ -4,866 +4,252 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>L.E.O. — Mothership Control Panel</title>
-    <style>
-        /* ============================================================
-           MOTHERSHIP CONTROL PANEL — obsidian/charcoal dark aesthetic
-           ============================================================ */
-        :root {
-            --bg: #181818;
-            --card: #222222;
-            --border: #2e2e2e;
-            --text-1: #e8eaee;
-            --text-2: #a8adb8;
-            --text-3: #6e737e;
-            --accent: #58a7e8;
-            --ok: #4fc47a;
-            --warn: #e0a44e;
-            --danger: #e05c5c;
-            --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
-            --font-mono: "Cascadia Mono", "Consolas", monospace;
-        }
-
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-
-        html, body { height: 100%; }
-
-        body {
-            background: var(--bg);
-            color: var(--text-1);
-            font-family: var(--font-sans);
-            font-size: 13.5px;
-            display: flex;
-            overflow: hidden;
-            user-select: none;
-        }
-
-        /* ---------------- Left Navigation Rail ---------------- */
-        .rail {
-            flex: none;
-            width: 212px;
-            background: #1a1a1a;
-            border-right: 1px solid var(--border);
-            display: flex;
-            flex-direction: column;
-            padding: 18px 12px;
-            gap: 4px;
-        }
-
-        .rail-brand {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 6px 10px 20px;
-        }
-
-        .rail-brand svg { width: 26px; height: 26px; color: var(--accent); }
-
-        .rail-brand .name { font-weight: 700; letter-spacing: 0.06em; font-size: 15px; }
-        .rail-brand .sub { font-size: 9.5px; color: var(--text-3); letter-spacing: 0.18em; margin-top: 2px; }
-
-        .rail-item {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 9px 12px;
-            border-radius: 8px;
-            border: 1px solid transparent;
-            color: var(--text-2);
-            background: transparent;
-            font: inherit;
-            cursor: pointer;
-            text-align: left;
-            transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-        }
-
-        .rail-item svg { width: 16px; height: 16px; flex: none; }
-
-        .rail-item:hover { background: rgba(255, 255, 255, 0.04); color: var(--text-1); }
-
-        .rail-item.active {
-            background: var(--card);
-            border-color: var(--border);
-            color: var(--text-1);
-        }
-
-        .rail-footer {
-            margin-top: auto;
-            padding: 10px 12px;
-            font-family: var(--font-mono);
-            font-size: 9.5px;
-            color: var(--text-3);
-            border-top: 1px solid var(--border);
-        }
-
-        /* ---------------- Main Content ---------------- */
-        .main {
-            flex: 1;
-            min-width: 0;
-            overflow-y: auto;
-            padding: 26px 32px 40px;
-        }
-
-        .view { display: none; }
-        .view.active { display: block; }
-
-        .view-title {
-            font-size: 17px;
-            font-weight: 600;
-            letter-spacing: 0.02em;
-            margin-bottom: 4px;
-        }
-
-        .view-sub { color: var(--text-3); font-size: 12px; margin-bottom: 22px; }
-
-        .card {
-            background: var(--card);
-            border: 1px solid var(--border);
-            border-radius: 10px;
-            padding: 18px 20px;
-            margin-bottom: 16px;
-        }
-
-        .card h3 {
-            font-size: 13px;
-            font-weight: 600;
-            letter-spacing: 0.04em;
-            margin-bottom: 14px;
-            color: var(--text-1);
-        }
-
-        .card .hint { font-size: 11.5px; color: var(--text-3); margin-top: 10px; line-height: 1.5; }
-
-        /* ---------------- Rows & Inputs ---------------- */
-        .row {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            padding: 10px 0;
-            border-top: 1px solid rgba(255, 255, 255, 0.04);
-            flex-wrap: wrap;
-        }
-
-        .row:first-of-type { border-top: none; }
-
-        .row-label { flex: none; width: 150px; font-weight: 600; font-size: 12.5px; }
-        .row-value { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
-
-        .badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            font-size: 10.5px;
-            font-weight: 600;
-            letter-spacing: 0.06em;
-            padding: 3px 10px;
-            border-radius: 999px;
-            border: 1px solid var(--border);
-            color: var(--text-3);
-        }
-
-        .badge.ok { color: var(--ok); border-color: rgba(79, 196, 122, 0.35); }
-        .badge.warn { color: var(--warn); border-color: rgba(224, 164, 78, 0.35); }
-
-        input[type="text"], input[type="password"], select {
-            background: #1a1a1a;
-            border: 1px solid var(--border);
-            border-radius: 7px;
-            color: var(--text-1);
-            font-family: var(--font-mono);
-            font-size: 12px;
-            padding: 7px 10px;
-            outline: none;
-            min-width: 0;
-        }
-
-        input:focus, select:focus { border-color: rgba(88, 167, 232, 0.5); }
-
-        select { font-family: var(--font-sans); cursor: pointer; }
-
-        button {
-            font: inherit;
-            font-size: 12px;
-            font-weight: 600;
-            color: var(--text-1);
-            background: #2a2a2a;
-            border: 1px solid var(--border);
-            border-radius: 7px;
-            padding: 7px 14px;
-            cursor: pointer;
-            transition: background 0.15s ease, border-color 0.15s ease;
-        }
-
-        button:hover { background: #323232; border-color: #3a3a3a; }
-        button:disabled { opacity: 0.45; cursor: not-allowed; }
-
-        button.primary { background: #1f3a52; border-color: #2b567c; }
-        button.primary:hover { background: #254b6b; }
-        button.danger { color: var(--danger); }
-        button.small { padding: 4px 10px; font-size: 11px; }
-
-        /* ---------------- Sliders ---------------- */
-        input[type="range"] {
-            flex: 1;
-            min-width: 160px;
-            accent-color: var(--accent);
-            cursor: pointer;
-        }
-
-        .slider-readout {
-            font-family: var(--font-mono);
-            font-size: 12px;
-            color: var(--accent);
-            width: 56px;
-            text-align: right;
-            flex: none;
-        }
-
-        /* ---------------- Toggle switches ---------------- */
-        .toggle {
-            position: relative;
-            width: 38px;
-            height: 20px;
-            flex: none;
-            background: #2c2c2c;
-            border: 1px solid var(--border);
-            border-radius: 999px;
-            cursor: pointer;
-            transition: background 0.18s ease;
-        }
-
-        .toggle::after {
-            content: "";
-            position: absolute;
-            top: 2px;
-            left: 2px;
-            width: 14px;
-            height: 14px;
-            border-radius: 50%;
-            background: #8a8f99;
-            transition: transform 0.18s ease, background 0.18s ease;
-        }
-
-        .toggle.on { background: #1f3a52; border-color: #2b567c; }
-        .toggle.on::after { transform: translateX(18px); background: var(--accent); }
-
-        /* ---------------- Telemetry cards ---------------- */
-        .tele-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-            gap: 12px;
-        }
-
-        .tele-card {
-            background: #1e1e1e;
-            border: 1px solid var(--border);
-            border-radius: 9px;
-            padding: 14px;
-        }
-
-        .tele-card .k { font-size: 10px; color: var(--text-3); letter-spacing: 0.14em; margin-bottom: 8px; }
-        .tele-card .v { font-family: var(--font-mono); font-size: 19px; color: var(--text-1); }
-        .tele-card .v small { font-size: 11px; color: var(--text-3); }
-
-        /* ---------------- Fleet cards ---------------- */
-        .fleet-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-            gap: 16px;
-        }
-
-        .fleet-card { margin-bottom: 0; }
-
-        .fleet-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-
-        .fleet-dot {
-            width: 8px; height: 8px; border-radius: 50%;
-            background: var(--text-3);
-            flex: none;
-        }
-
-        .fleet-dot.live { background: var(--ok); box-shadow: 0 0 8px rgba(79, 196, 122, 0.6); }
-
-        .fleet-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-
-        /* ---------------- Toast ---------------- */
-        #toast {
-            position: fixed;
-            bottom: 22px;
-            right: 22px;
-            background: var(--card);
-            border: 1px solid var(--border);
-            border-radius: 9px;
-            padding: 11px 16px;
-            font-size: 12.5px;
-            color: var(--text-1);
-            box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
-            opacity: 0;
-            transform: translateY(8px);
-            transition: opacity 0.2s ease, transform 0.2s ease;
-            pointer-events: none;
-            max-width: 380px;
-        }
-
-        #toast.show { opacity: 1; transform: translateY(0); }
-        #toast.err { border-color: rgba(224, 92, 92, 0.5); color: #f2b8b8; }
-
-        .spin {
-            display: inline-block;
-            width: 12px; height: 12px;
-            border: 2px solid var(--text-3);
-            border-top-color: var(--accent);
-            border-radius: 50%;
-            animation: rot 0.8s linear infinite;
-            vertical-align: -2px;
-        }
-
-        @keyframes rot { to { transform: rotate(360deg); } }
-
-        ::-webkit-scrollbar { width: 9px; }
-        ::-webkit-scrollbar-thumb { background: #2e2e2e; border-radius: 5px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-    </style>
+    <link rel="stylesheet" href="/static/control_panel.css" />
 </head>
 <body>
-    <!-- ================= Left Navigation Rail ================= -->
-    <nav class="rail">
-        <div class="rail-brand">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+
+    <!-- ================= Frameless titlebar (44px, full width) ================= -->
+    <header class="titlebar" id="titlebar" data-tauri-drag-region>
+        <div class="tb-left" data-tauri-drag-region>
+            <svg class="tb-emblem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
                 <circle cx="12" cy="12" r="9" stroke-dasharray="41 15.7" stroke-linecap="round"/>
                 <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>
             </svg>
-            <div>
-                <div class="name">L.E.O.</div>
-                <div class="sub">MOTHERSHIP</div>
+            <div class="tb-heading">
+                <span class="tb-name">Mothership Control Panel</span>
+                <span class="tb-sub" id="header-sub">API Keys &amp; Models</span>
             </div>
         </div>
-        <button class="rail-item active" data-view="keys">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m10.85 12.15 8.9-8.9M18 5l2.3 2.3M15 8l2.3 2.3"/></svg>
-            API Keys &amp; Models
-        </button>
-        <button class="rail-item" data-view="voice">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4"/></svg>
-            Voice &amp; Audio
-        </button>
-        <button class="rail-item" data-view="ops">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-            Operations
-        </button>
-        <button class="rail-item" data-view="fleet">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 21h20M4 21V8l8-5 8 5v13M9 21v-4h6v4M9 11h.01M15 11h.01M9 15h.01M15 15h.01"/></svg>
-            Ships &amp; Fleet
-        </button>
-        <div class="rail-footer" id="rail-footer">LEO MOTHERSHIP CORE</div>
-    </nav>
 
-    <!-- ================= Main Content ================= -->
-    <main class="main">
+        <!-- 260px safe zone: the floating 220x38 Island Pill sits here. -->
+        <div class="tb-center" data-tauri-drag-region aria-hidden="true"></div>
 
-        <!-- ============ API Keys & Models ============ -->
-        <section class="view active" id="view-keys">
-            <div class="view-title">API Keys &amp; Models</div>
-            <div class="view-sub">Secrets are stored in .env and hot-reloaded into live clients — no restart required.</div>
-
-            <div class="card">
-                <h3>API Keys</h3>
-                <div class="row" id="row-groq">
-                    <span class="row-label">Groq API Key</span>
-                    <span class="badge" id="badge-groq">—</span>
-                    <span class="row-value" id="hint-groq"></span>
-                    <input type="password" id="in-groq" placeholder="gsk_..." style="flex:1; min-width:200px;" autocomplete="off" spellcheck="false" />
-                    <button class="primary" id="btn-groq-update">Update Key</button>
-                    <button class="danger" id="btn-groq-clear">Clear</button>
-                </div>
-                <div class="row" id="row-gemini">
-                    <span class="row-label">Gemini API Key</span>
-                    <span class="badge" id="badge-gemini">—</span>
-                    <span class="row-value" id="hint-gemini"></span>
-                    <input type="password" id="in-gemini" placeholder="AIza..." style="flex:1; min-width:200px;" autocomplete="off" spellcheck="false" />
-                    <button class="primary" id="btn-gemini-update">Update Key</button>
-                    <button class="danger" id="btn-gemini-clear">Clear</button>
-                </div>
-                <div class="hint">Key hints show only the first 4 and last 4 characters. Raw keys are never displayed or transmitted back by the backend.</div>
+        <div class="tb-right">
+            <button class="tb-action" id="btn-open-workspace" title="Open the full-screen Workspace">Open Workspace</button>
+            <div class="caption-group">
+                <button class="caption-btn" id="cp-min" title="Minimize" aria-label="Minimize">
+                    <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5h6" stroke="currentColor" stroke-width="1.2"/></svg>
+                </button>
+                <button class="caption-btn close" id="cp-close" title="Close" aria-label="Close">
+                    <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.4 2.4l5.2 5.2M7.6 2.4L2.4 7.6" stroke="currentColor" stroke-width="1.2"/></svg>
+                </button>
             </div>
+        </div>
+    </header>
 
-            <div class="card">
-                <h3>Models</h3>
-                <div class="row">
-                    <span class="row-label">Groq LLM</span>
-                    <select id="sel-groq-model" style="flex:1; max-width:340px;"></select>
-                    <input type="text" id="in-groq-model" placeholder="custom model id" style="flex:1; max-width:260px; display:none;" spellcheck="false" />
-                    <button class="primary" id="btn-groq-model">Apply</button>
-                </div>
-                <div class="row">
-                    <span class="row-label">Gemini Vision</span>
-                    <select id="sel-gemini-model" style="flex:1; max-width:340px;"></select>
-                    <input type="text" id="in-gemini-model" placeholder="custom model id" style="flex:1; max-width:260px; display:none;" spellcheck="false" />
-                    <button class="primary" id="btn-gemini-model">Apply</button>
-                </div>
-                <div class="row">
-                    <span class="row-label">Whisper STT</span>
-                    <select id="sel-stt-model" style="flex:1; max-width:340px;"></select>
-                    <input type="text" id="in-stt-model" placeholder="custom model id" style="flex:1; max-width:260px; display:none;" spellcheck="false" />
-                    <button class="primary" id="btn-stt-model">Apply</button>
+    <div class="app-body">
+        <!-- ================= Left navigation rail ================= -->
+        <nav class="rail">
+            <div class="rail-brand">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" stroke-dasharray="41 15.7" stroke-linecap="round"/>
+                    <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>
+                </svg>
+                <div>
+                    <div class="name">L.E.O.</div>
+                    <div class="sub">MOTHERSHIP</div>
                 </div>
             </div>
-        </section>
-
-        <!-- ============ Voice & Audio ============ -->
-        <section class="view" id="view-voice">
-            <div class="view-title">Voice &amp; Audio</div>
-            <div class="view-sub">Edge Neural TTS. Voice/rate/pitch apply immediately; starter cues are re-cached automatically.</div>
-
-            <div class="card">
-                <h3>Voice</h3>
-                <div class="row">
-                    <span class="row-label">TTS Voice</span>
-                    <select id="sel-voice" style="flex:1; max-width:340px;"></select>
-                    <input type="text" id="in-voice" placeholder="custom voice name" style="flex:1; max-width:260px; display:none;" spellcheck="false" />
-                </div>
-                <div class="row">
-                    <span class="row-label">Rate</span>
-                    <input type="range" id="sl-rate" min="-15" max="30" step="1" value="10" />
-                    <span class="slider-readout" id="ro-rate">+10%</span>
-                </div>
-                <div class="row">
-                    <span class="row-label">Pitch</span>
-                    <input type="range" id="sl-pitch" min="-10" max="10" step="1" value="-3" />
-                    <span class="slider-readout" id="ro-pitch">-3Hz</span>
-                </div>
-                <div class="hint" id="voice-hint"></div>
+            <button class="rail-item active" data-view="keys">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m10.85 12.15 8.9-8.9M18 5l2.3 2.3M15 8l2.3 2.3"/></svg>
+                API Keys &amp; Models
+            </button>
+            <button class="rail-item" data-view="voice">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4"/></svg>
+                Voice &amp; Audio
+            </button>
+            <button class="rail-item" data-view="ops">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+                Operations
+            </button>
+            <button class="rail-item" data-view="fleet">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 21h20M4 21V8l8-5 8 5v13M9 21v-4h6v4M9 11h.01M15 11h.01M9 15h.01M15 15h.01"/></svg>
+                Ships &amp; Fleet
+            </button>
+            <div class="rail-footer">
+                <span class="core-dot"></span> Core Online
             </div>
+        </nav>
 
-            <div class="card">
-                <h3>JARVIS Starter Cues</h3>
-                <div class="row">
-                    <span class="row-label">Enabled</span>
-                    <div class="toggle" id="tg-cues" role="switch" tabindex="0"></div>
-                    <span class="row-value" id="cue-note"></span>
-                </div>
-                <div class="hint">Short pre-cached acknowledgments ("One moment Sir.") fill the 600&nbsp;ms gap before the first spoken sentence. Butler persona only.</div>
-            </div>
-
-            <div class="card">
-                <h3>Calibration</h3>
-                <div class="row">
-                    <input type="text" id="in-test-text" value="Voice calibration complete Sir." style="flex:1; min-width:220px;" spellcheck="false" />
-                    <button class="primary" id="btn-test-voice">
-                        <span id="tv-label">Test Voice</span>
-                    </button>
-                </div>
-            </div>
-        </section>
-
-        <!-- ============ Operations ============ -->
-        <section class="view" id="view-ops">
-            <div class="view-title">Operations</div>
-            <div class="view-sub">Persona, runtime feature flags, and live Mothership telemetry.</div>
-
-            <div class="card">
-                <h3>Persona</h3>
-                <div class="row">
-                    <span class="row-label">Mode</span>
-                    <select id="sel-persona" style="flex:none; min-width:220px;">
-                        <option value="butler">Butler / JARVIS</option>
-                        <option value="neutral">Neutral Assistant</option>
-                    </select>
-                    <button class="primary" id="btn-persona">Apply</button>
-                </div>
-                <div class="hint">Butler addresses you as "Sir" with dry British wit and speakable one-liners. Neutral is plain and concise.</div>
-            </div>
-
-            <div class="card">
-                <h3>Feature Flags</h3>
-                <div class="row">
-                    <span class="row-label">Wake Word</span>
-                    <div class="toggle" id="tg-wake" role="switch" tabindex="0"></div>
-                    <span class="row-value">applies on next launch</span>
-                </div>
-                <div class="row">
-                    <span class="row-label">Vision</span>
-                    <div class="toggle" id="tg-vision" role="switch" tabindex="0"></div>
-                    <span class="row-value" id="vision-note"></span>
-                </div>
-                <div class="row">
-                    <span class="row-label">Smart Summary Speech</span>
-                    <div class="toggle" id="tg-summary" role="switch" tabindex="0"></div>
-                    <span class="row-value" id="summary-note"></span>
-                </div>
-                <div class="hint">Smart Summary Speech: in the expanded HUD only the opening sentences are spoken, followed by a single handoff cue ("I've laid out the full breakdown on your display, Sir."). Hold-to-read requests still read everything.</div>
-            </div>
-
-            <div class="card">
-                <h3>Live Telemetry</h3>
-                <div class="tele-grid" id="tele-grid"></div>
-            </div>
-        </section>
-
-        <!-- ============ Ships & Fleet ============ -->
-        <section class="view" id="view-fleet">
-            <div class="view-title">Ships &amp; Fleet</div>
-            <div class="view-sub">Windows under Mothership command. Commands are issued as intents; the shell applies them natively.</div>
-            <div class="fleet-grid">
-                <div class="card fleet-card">
-                    <div class="fleet-head">
-                        <span class="fleet-dot live" id="fd-pill"></span>
-                        <h3 style="margin:0;">Dynamic Island Pill</h3>
-                        <span class="badge" id="badge-pill">220×38</span>
+        <!-- ================= Main content ================= -->
+        <main class="main">
+            <section class="view active" id="view-keys">
+                <div class="view-title">API Keys &amp; Models</div>
+                <div class="view-sub">Secrets live in .env and hot-reload into live clients — no restart required.</div>
+                <div class="card-grid">
+                    <div class="card">
+                        <h3>API Keys</h3>
+                        <div class="row">
+                            <span class="row-label">Groq API Key</span>
+                            <span class="badge" id="badge-groq">—</span>
+                            <span class="row-value" id="hint-groq"></span>
+                        </div>
+                        <div class="row row-input">
+                            <input type="password" id="in-groq" placeholder="gsk_..." autocomplete="off" spellcheck="false" />
+                            <button class="primary" id="btn-groq-update">Update</button>
+                            <button class="danger" id="btn-groq-clear">Clear</button>
+                        </div>
+                        <div class="row">
+                            <span class="row-label">Gemini API Key</span>
+                            <span class="badge" id="badge-gemini">—</span>
+                            <span class="row-value" id="hint-gemini"></span>
+                        </div>
+                        <div class="row row-input">
+                            <input type="password" id="in-gemini" placeholder="AIza..." autocomplete="off" spellcheck="false" />
+                            <button class="primary" id="btn-gemini-update">Update</button>
+                            <button class="danger" id="btn-gemini-clear">Clear</button>
+                        </div>
+                        <div class="hint">Hints show only the first and last four characters. Raw keys are never returned by the backend.</div>
                     </div>
-                    <div class="hint" style="margin:0 0 12px;">Frameless always-on-top pill at the top centre of the primary display.</div>
-                    <div class="fleet-actions">
-                        <button id="btn-pill-show">Show</button>
-                        <button id="btn-pill-hide">Hide</button>
-                        <button id="btn-pill-center">Center</button>
+                    <div class="card">
+                        <h3>Models</h3>
+                        <div class="row">
+                            <span class="row-label">Groq LLM</span>
+                            <select id="sel-groq-model"></select>
+                            <input type="text" id="in-groq-model" placeholder="custom model id" class="custom-model" spellcheck="false" />
+                            <button class="primary" id="btn-groq-model">Apply</button>
+                        </div>
+                        <div class="row">
+                            <span class="row-label">Gemini Vision</span>
+                            <select id="sel-gemini-model"></select>
+                            <input type="text" id="in-gemini-model" placeholder="custom model id" class="custom-model" spellcheck="false" />
+                            <button class="primary" id="btn-gemini-model">Apply</button>
+                        </div>
+                        <div class="row">
+                            <span class="row-label">Whisper STT</span>
+                            <select id="sel-stt-model"></select>
+                            <input type="text" id="in-stt-model" placeholder="custom model id" class="custom-model" spellcheck="false" />
+                            <button class="primary" id="btn-stt-model">Apply</button>
+                        </div>
                     </div>
                 </div>
-                <div class="card fleet-card">
-                    <div class="fleet-head">
-                        <span class="fleet-dot" id="fd-spatial"></span>
-                        <h3 style="margin:0;">Spatial HUD (leo-spatial)</h3>
-                        <span class="badge" id="badge-spatial">—</span>
+            </section>
+
+            <section class="view" id="view-voice">
+                <div class="view-title">Voice &amp; Audio</div>
+                <div class="view-sub">Edge Neural TTS. Voice, rate and pitch apply immediately; starter cues re-cache automatically.</div>
+                <div class="card">
+                    <h3>Voice</h3>
+                    <div class="row">
+                        <span class="row-label">TTS Voice</span>
+                        <select id="sel-voice"></select>
+                        <input type="text" id="in-voice" placeholder="custom voice name" class="custom-model" spellcheck="false" />
                     </div>
-                    <div class="hint" style="margin:0 0 12px;">Experimental 3D spatial workspace. Launch only if the project exists on disk.</div>
-                    <div class="fleet-actions">
-                        <button id="btn-spatial-launch">Launch</button>
+                    <div class="row">
+                        <span class="row-label">Rate</span>
+                        <input type="range" id="sl-rate" min="-15" max="30" step="1" value="10" />
+                        <span class="slider-readout" id="ro-rate">+10%</span>
+                    </div>
+                    <div class="row">
+                        <span class="row-label">Pitch</span>
+                        <input type="range" id="sl-pitch" min="-10" max="10" step="1" value="-3" />
+                        <span class="slider-readout" id="ro-pitch">-3Hz</span>
+                    </div>
+                    <div class="hint" id="voice-hint"></div>
+                </div>
+                <div class="card">
+                    <h3>JARVIS Starter Cues</h3>
+                    <div class="row">
+                        <span class="row-label">Enabled</span>
+                        <div class="toggle" id="tg-cues" role="switch" tabindex="0" aria-label="Starter cues"></div>
+                        <span class="row-value" id="cue-note"></span>
+                    </div>
+                    <div class="hint">Short pre-cached acknowledgments fill the gap before the first spoken sentence. Butler persona only.</div>
+                </div>
+                <div class="card">
+                    <h3>Calibration</h3>
+                    <div class="row row-input">
+                        <input type="text" id="in-test-text" value="Voice calibration complete Sir." spellcheck="false" />
+                        <button class="primary" id="btn-test-voice"><span id="tv-label">Test Voice</span></button>
                     </div>
                 </div>
-                <div class="card fleet-card">
-                    <div class="fleet-head">
-                        <span class="fleet-dot live"></span>
-                        <h3 style="margin:0;">Full Chat Workspace</h3>
-                        <span class="badge ok">580×440</span>
+            </section>
+
+            <section class="view" id="view-ops">
+                <div class="view-title">Operations</div>
+                <div class="view-sub">Persona, runtime feature flags and live Mothership telemetry.</div>
+                <div class="card">
+                    <h3>Persona</h3>
+                    <div class="row">
+                        <span class="row-label">Mode</span>
+                        <select id="sel-persona">
+                            <option value="butler">Butler / JARVIS</option>
+                            <option value="neutral">Neutral Assistant</option>
+                        </select>
+                        <button class="primary" id="btn-persona">Apply</button>
                     </div>
-                    <div class="hint" style="margin:0 0 12px;">Expanded conversational HUD with structured responses, markdown tables and code cards.</div>
-                    <div class="fleet-actions">
-                        <button class="primary" id="btn-chat-open">Open Workspace</button>
+                    <div class="hint">Butler addresses you as "Sir" with dry British wit. Neutral is plain and concise.</div>
+                </div>
+                <div class="card">
+                    <h3>Feature Flags</h3>
+                    <div class="row">
+                        <span class="row-label">Wake Word</span>
+                        <div class="toggle" id="tg-wake" role="switch" tabindex="0" aria-label="Wake word"></div>
+                        <span class="row-value">applies on next launch</span>
+                    </div>
+                    <div class="row">
+                        <span class="row-label">Vision</span>
+                        <div class="toggle" id="tg-vision" role="switch" tabindex="0" aria-label="Vision"></div>
+                        <span class="row-value" id="vision-note"></span>
+                    </div>
+                    <div class="row">
+                        <span class="row-label">Smart Summary Speech</span>
+                        <div class="toggle" id="tg-summary" role="switch" tabindex="0" aria-label="Smart summary speech"></div>
+                        <span class="row-value" id="summary-note"></span>
+                    </div>
+                    <div class="hint">Expanded HUD speaks opening sentences plus a handoff cue. Hold-to-read requests still read everything.</div>
+                </div>
+                <div class="card">
+                    <h3>Live Telemetry</h3>
+                    <div class="tele-grid" id="tele-grid"></div>
+                </div>
+            </section>
+
+            <section class="view" id="view-fleet">
+                <div class="view-title">Ships &amp; Fleet</div>
+                <div class="view-sub">Windows under Mothership command. Commands are intents; the shell applies them natively.</div>
+                <div class="fleet-grid">
+                    <div class="card fleet-card">
+                        <div class="fleet-head">
+                            <span class="fleet-dot live" id="fd-pill"></span>
+                            <h3>Dynamic Island Pill</h3>
+                            <span class="badge" id="badge-pill">220×38</span>
+                        </div>
+                        <div class="hint">Frameless always-on-top pill at the top centre of the primary display.</div>
+                        <div class="fleet-actions">
+                            <button id="btn-pill-show">Show</button>
+                            <button id="btn-pill-hide">Hide</button>
+                            <button id="btn-pill-center">Center</button>
+                        </div>
+                    </div>
+                    <div class="card fleet-card">
+                        <div class="fleet-head">
+                            <span class="fleet-dot" id="fd-spatial"></span>
+                            <h3>Spatial HUD (leo-spatial)</h3>
+                            <span class="badge" id="badge-spatial">—</span>
+                        </div>
+                        <div class="hint">Experimental 3D spatial workspace. Launch only if the project exists on disk.</div>
+                        <div class="fleet-actions">
+                            <button id="btn-spatial-launch">Launch</button>
+                        </div>
+                    </div>
+                    <div class="card fleet-card">
+                        <div class="fleet-head">
+                            <span class="fleet-dot live"></span>
+                            <h3>Full-Screen Workspace</h3>
+                            <span class="badge ok">Chat</span>
+                        </div>
+                        <div class="hint">Dedicated conversation window with thread history, Markdown and export.</div>
+                        <div class="fleet-actions">
+                            <button class="primary" id="btn-chat-open">Open</button>
+                        </div>
                     </div>
                 </div>
-            </div>
-        </section>
-    </main>
+            </section>
+        </main>
+    </div>
 
     <div id="toast"></div>
-
-    <script>
-        /* ============================================================
-           MOTHERSHIP CONTROL PANEL LOGIC (vanilla JS, no dependencies)
-           ============================================================ */
-        const $ = (id) => document.getElementById(id);
-
-        const MODEL_OPTIONS = {
-            GROQ_MODEL: ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile", "moonshotai/kimi-k2-instruct"],
-            GEMINI_MODEL: ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro"],
-            STT_MODEL: ["whisper-large-v3-turbo", "whisper-large-v3"],
-        };
-
-        let STATE = null;
-        let toastTimer = null;
-
-        function toast(msg, isErr) {
-            const el = $("toast");
-            el.textContent = msg;
-            el.classList.toggle("err", !!isErr);
-            el.classList.add("show");
-            clearTimeout(toastTimer);
-            toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
-        }
-
-        async function api(path, body) {
-            const opts = body === undefined
-                ? undefined
-                : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
-            const res = await fetch(path, opts);
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(data.error || (Array.isArray(data.errors) && data.errors.join(" ")) || `HTTP ${res.status}`);
-            return data;
-        }
-
-        /* ---------------- Navigation ---------------- */
-        document.querySelectorAll(".rail-item").forEach((btn) => {
-            btn.addEventListener("click", () => {
-                document.querySelectorAll(".rail-item").forEach((b) => b.classList.remove("active"));
-                document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
-                btn.classList.add("active");
-                $("view-" + btn.dataset.view).classList.add("active");
-            });
-        });
-
-        /* ---------------- Model selects ---------------- */
-        function fillModelSelect(selId, key, current) {
-            const sel = $(selId);
-            const opts = MODEL_OPTIONS[key] || [];
-            if (!opts.includes(current)) opts.push(current);
-            sel.innerHTML = opts.map((m) => `<option value="${m}">${m}</option>`).join("");
-            sel.value = current;
-        }
-
-        function wireModelCard(selId, inId, btnId, key) {
-            const sel = $(selId), input = $(inId);
-            sel.addEventListener("change", () => { input.style.display = sel.value === "__custom__" ? "" : "none"; });
-            $(btnId).addEventListener("click", async () => {
-                const value = sel.value === "__custom__" ? input.value.trim() : sel.value;
-                if (!value) { toast("Enter a custom model id first.", true); return; }
-                try {
-                    const rep = await api("/api/control/settings", { [key]: value });
-                    toast(`Applied ${key}: ${value}`);
-                    refreshFromServer(rep);
-                } catch (e) { toast(String(e.message || e), true); }
-            });
-        }
-
-        function addCustomOption(sel, current) {
-            if (![...sel.options].some((o) => o.value === current)) {
-                sel.add(new Option(current, current));
-                sel.value = current;
-            }
-            if (![...sel.options].some((o) => o.value === "__custom__")) {
-                sel.add(new Option("Custom…", "__custom__"));
-            }
-        }
-
-        /* ---------------- Secrets ---------------- */
-        function renderSecret(key) {
-            const st = STATE.secrets[key];
-            const badge = $("badge-" + key.toLowerCase().replace("_", "-"));
-            const hint = $("hint-" + key.toLowerCase().replace("_", "-"));
-            const lower = key.toLowerCase();
-            badge.textContent = st.is_set ? "Configured" : "Missing";
-            badge.className = "badge " + (st.is_set ? "ok" : "warn");
-            hint.textContent = st.is_set ? (st.hint || "set") : "";
-            $("in-" + lower).value = "";
-        }
-
-        function wireSecret(key) {
-            const lower = key.toLowerCase();
-            $("btn-" + lower + "-update").addEventListener("click", async () => {
-                const value = $("in-" + lower).value.trim();
-                if (!value) { toast("Paste a key first.", true); return; }
-                try {
-                    const rep = await api("/api/control/settings", { [key]: value });
-                    toast(`${key} updated — live clients hot-reloaded.`);
-                    refreshFromServer(rep);
-                } catch (e) { toast(String(e.message || e), true); }
-            });
-            $("btn-" + lower + "-clear").addEventListener("click", async () => {
-                try {
-                    const rep = await api("/api/control/settings", { [key]: "" });
-                    toast(`${key} cleared.`);
-                    refreshFromServer(rep);
-                } catch (e) { toast(String(e.message || e), true); }
-            });
-        }
-
-        /* ---------------- Voice ---------------- */
-        function renderVoice() {
-            const v = STATE.settings.voice;
-            const sel = $("sel-voice");
-            sel.innerHTML = v.presets.map((p) => `<option value="${p}">${p}</option>`).join("");
-            const current = v.TTS_VOICE || "";
-            if (current && ![...sel.options].some((o) => o.value === current)) {
-                sel.add(new Option(current, current));
-            }
-            if (![...sel.options].some((o) => o.value === "__custom__")) {
-                sel.add(new Option("Custom…", "__custom__"));
-            }
-            sel.value = current;
-            $("in-voice").style.display = sel.value === "__custom__" ? "" : "none";
-            $("sl-rate").value = parseInt(v.TTS_RATE, 10) || 0;
-            $("ro-rate").textContent = v.TTS_RATE;
-            $("sl-pitch").value = parseInt(v.TTS_PITCH, 10) || 0;
-            $("ro-pitch").textContent = v.TTS_PITCH;
-            setToggle("tg-cues", v.STARTER_CUES_ENABLED);
-            const pct = parseInt(v.TTS_RATE, 10) || 0;
-            $("voice-hint").textContent =
-                `Active: ${v.TTS_VOICE} at ${v.TTS_RATE} rate and ${v.TTS_PITCH} pitch — ` +
-                (pct > 0 ? `a brisk ${pct}% faster delivery.` : pct < 0 ? `a slower, measured delivery.` : `neutral delivery speed.`);
-        }
-
-        function wireVoice() {
-            const sel = $("sel-voice");
-            sel.addEventListener("change", () => {
-                $("in-voice").style.display = sel.value === "__custom__" ? "" : "none";
-            });
-            $("sl-rate").addEventListener("input", () => {
-                const v = +$("sl-rate").value;
-                $("ro-rate").textContent = (v >= 0 ? "+" : "") + v + "%";
-            });
-            $("sl-pitch").addEventListener("input", () => {
-                const v = +$("sl-pitch").value;
-                $("ro-pitch").textContent = (v >= 0 ? "+" : "") + v + "Hz";
-            });
-            $("btn-test-voice").addEventListener("click", async () => {
-                const label = $("tv-label");
-                label.textContent = "Speaking…";
-                try {
-                    await applyVoice();                       // persist current sliders first
-                    await api("/api/control/test_voice", { text: $("in-test-text").value.trim() });
-                    setTimeout(() => { label.textContent = "Test Voice"; }, 2600);
-                } catch (e) {
-                    label.textContent = "Test Voice";
-                    toast(String(e.message || e), true);
-                }
-            });
-        }
-
-        async function applyVoice() {
-            const sel = $("sel-voice");
-            const voice = sel.value === "__custom__" ? $("in-voice").value.trim() : sel.value;
-            const rate = +$("sl-rate").value, pitch = +$("sl-pitch").value;
-            if (!voice) { toast("Enter a custom voice name first.", true); return; }
-            const rep = await api("/api/control/settings", {
-                TTS_VOICE: voice,
-                TTS_RATE: (rate >= 0 ? "+" : "") + rate + "%",
-                TTS_PITCH: (pitch >= 0 ? "+" : "") + pitch + "Hz",
-                STARTER_CUES_ENABLED: $("tg-cues").classList.contains("on"),
-            });
-            toast("Voice settings applied — cues re-cached in the background.");
-            refreshFromServer(rep);
-        }
-
-        /* ---------------- Toggles ---------------- */
-        function setToggle(id, on) { $(id).classList.toggle("on", !!on); }
-
-        function wireToggle(id, keys, doneMsg) {
-            const el = $(id);
-            const flip = async () => {
-                const on = !el.classList.contains("on");
-                el.classList.toggle("on", on);
-                try {
-                    const rep = await api("/api/control/settings",
-                        Object.fromEntries(keys.map((k) => [k, on])));
-                    toast(doneMsg + (rep.needs_restart && rep.needs_restart.length ? " (applies on next launch)" : ""));
-                    refreshFromServer(rep);
-                } catch (e) {
-                    el.classList.toggle("on", !on);
-                    toast(String(e.message || e), true);
-                }
-            };
-            el.addEventListener("click", flip);
-            el.addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(); } });
-        }
-
-        /* ---------------- Operations & telemetry ---------------- */
-        function renderOps() {
-            const s = STATE.settings;
-            $("sel-persona").value = s.persona_models.LEO_PERSONA_MODE || "butler";
-            setToggle("tg-wake", s.operations.WAKE_WORD_ENABLED);
-            setToggle("tg-vision", s.operations.VISION_ENABLED);
-            setToggle("tg-summary", s.operations.AUTO_SUMMARY_SPEECH);
-            $("vision-note").textContent = s.operations.VISION_ENABLED ? "screen analysis enabled" : "screen analysis blocked";
-            $("summary-note").textContent = s.operations.AUTO_SUMMARY_SPEECH ? "expanded HUD speaks summaries" : "expanded HUD reads in full";
-            $("cue-note").textContent = s.voice.STARTER_CUES_ENABLED ? "pre-cached acknowledgments" : "cues disabled";
-        }
-
-        function renderTelemetry() {
-            const t = STATE.telemetry;
-            const cards = [
-                ["CPU LOAD", Math.round(t.cpu) + "<small>%</small>"],
-                ["MEMORY", Math.round(t.ram) + "<small>%</small>"],
-                ["BATTERY", Math.round(t.battery) + "<small>%</small>" + (t.plugged ? " ⚡" : "")],
-                ["STATE", (t.state || "standby").toUpperCase()],
-                ["SSE CLIENTS", String(t.hud_clients)],
-                ["HUD MODE", t.is_expanded ? "EXPANDED" : "PILL"],
-            ];
-            $("tele-grid").innerHTML = cards.map(([k, v]) =>
-                `<div class="tele-card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
-        }
-
-        /* ---------------- Fleet ---------------- */
-        function renderFleet() {
-            const f = STATE.fleet;
-            $("fd-pill").classList.toggle("live", f["island-pill"].hud_clients > 0);
-            $("badge-pill").textContent = f["island-pill"].hud_clients > 0 ? "connected" : "standby";
-            const sp = f["leo-spatial"];
-            $("fd-spatial").classList.toggle("live", false);
-            $("badge-spatial").textContent = sp.available ? "on disk" : "not found";
-            $("badge-spatial").className = "badge " + (sp.available ? "ok" : "warn");
-            $("btn-spatial-launch").disabled = !sp.available;
-        }
-
-        function wireFleet() {
-            const send = async (action, okMsg, extra) => {
-                try {
-                    const r = await api("/api/control/fleet", Object.assign({ action }, extra || {}));
-                    if (r.ok !== false) toast(okMsg || r.message || "Command issued.");
-                } catch (e) { toast(String(e.message || e), true); }
-            };
-            $("btn-pill-show").addEventListener("click", () => send("toggle_pill_visibility", "Pill shown.", { visible: true }));
-            $("btn-pill-hide").addEventListener("click", () => send("toggle_pill_visibility", "Pill hidden.", { visible: false }));
-            $("btn-pill-center").addEventListener("click", () => send("center_pill", "Pill re-centred."));
-            $("btn-spatial-launch").addEventListener("click", () => send("launch_spatial"));
-            $("btn-chat-open").addEventListener("click", () => send("open_chat_workspace", "Chat workspace expansion requested."));
-        }
-
-        /* ---------------- State refresh ---------------- */
-        function renderAll() {
-            renderSecret("GROQ_API_KEY");
-            renderSecret("GEMINI_API_KEY");
-            const pm = STATE.settings.persona_models;
-            ["GROQ_MODEL", "GEMINI_MODEL", "STT_MODEL"].forEach((key) => {
-                const map = { GROQ_MODEL: ["sel-groq-model", "in-groq-model"],
-                              GEMINI_MODEL: ["sel-gemini-model", "in-gemini-model"],
-                              STT_MODEL: ["sel-stt-model", "in-stt-model"] };
-                const [selId, inId] = map[key];
-                fillModelSelect(selId, key, pm[key]);
-                addCustomOption($(selId), pm[key]);
-            });
-            renderVoice();
-            renderOps();
-            renderTelemetry();
-            renderFleet();
-        }
-
-        async function refreshFromServer() {
-            try {
-                STATE = await api("/api/control/state");
-                renderAll();
-            } catch (e) {
-                toast("State refresh failed: " + (e.message || e), true);
-            }
-        }
-
-        /* ---------------- Boot ---------------- */
-        (async function boot() {
-            wireSecret("GROQ_API_KEY");
-            wireSecret("GEMINI_API_KEY");
-            wireModelCard("sel-groq-model", "in-groq-model", "btn-groq-model", "GROQ_MODEL");
-            wireModelCard("sel-gemini-model", "in-gemini-model", "btn-gemini-model", "GEMINI_MODEL");
-            wireModelCard("sel-stt-model", "in-stt-model", "btn-stt-model", "STT_MODEL");
-            wireVoice();
-            wireToggle("tg-cues", ["STARTER_CUES_ENABLED"], "Starter cues updated.");
-            wireToggle("tg-wake", ["WAKE_WORD_ENABLED"], "Wake word flag updated.");
-            wireToggle("tg-vision", ["VISION_ENABLED"], "Vision flag updated.");
-            wireToggle("tg-summary", ["AUTO_SUMMARY_SPEECH"], "Summary speech updated.");
-            $("btn-persona").addEventListener("click", async () => {
-                try {
-                    const rep = await api("/api/control/settings", { LEO_PERSONA_MODE: $("sel-persona").value });
-                    toast("Persona applied — " + $("sel-persona").value + ".");
-                    refreshFromServer(rep);
-                } catch (e) { toast(String(e.message || e), true); }
-            });
-            wireFleet();
-            await refreshFromServer();
-
-            // Live updates: settings_updated events from any client + telemetry poll.
-            if (window.EventSource) {
-                const es = new EventSource("/hud_events");
-                es.onmessage = (ev) => {
-                    try {
-                        const e = JSON.parse(ev.data);
-                        if (e.type === "settings_updated") {
-                            refreshFromServer();
-                            toast("Settings updated" + (e.data && e.data.applied ? ": " + e.data.applied.join(", ") : "."));
-                        }
-                    } catch (pe) {}
-                };
-            }
-            setInterval(async () => {
-                try {
-                    const s = await api("/api/control/state");
-                    STATE = s; renderTelemetry(); renderFleet();
-                } catch (e) {}
-            }, 8000);
-        })();
-    </script>
+    <script src="/static/control_panel.js"></script>
 </body>
 </html>

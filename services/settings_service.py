@@ -376,14 +376,18 @@ _FLEET_ACTIONS = (
     "workspace_minimize",
     "workspace_toggle_maximize",
     "workspace_close",
+    "control_panel_minimize",
+    "control_panel_close",
 )
 
-# Frameless Workspace caption controls: broadcast-only intents consumed by the
-# Tauri shell's /hud_events watcher.
-_WORKSPACE_WINDOW_ACTIONS = (
+# Frameless caption controls: broadcast-only intents consumed by the Tauri
+# shell's /hud_events watcher.
+_WINDOW_CAPTION_ACTIONS = (
     "workspace_minimize",
     "workspace_toggle_maximize",
     "workspace_close",
+    "control_panel_minimize",
+    "control_panel_close",
 )
 
 
@@ -452,7 +456,7 @@ def fleet_action(action: str, params: Optional[dict] = None) -> dict:
     if action == "launch_spatial":
         return _launch_spatial()
 
-    if action in _WORKSPACE_WINDOW_ACTIONS:
+    if action in _WINDOW_CAPTION_ACTIONS:
         publish_hud_event(action, {})
         return {"ok": True, "message": f"{action} intent published."}
 

@@ -198,7 +198,20 @@ class ControlPanelTests(unittest.TestCase):
         self.assertIn("API Keys", body)
         self.assertIn("Voice", body)
         self.assertIn("Ships", body)
-        self.assertIn("/api/control/state", body)
+        self.assertIn("/static/control_panel.css", body)
+        self.assertIn("/static/control_panel.js", body)
+
+        css = self.client.get("/static/control_panel.css")
+        self.assertEqual(css.status_code, 200)
+        css_body = css.get_data(as_text=True)
+        self.assertIn("--bg-canvas", css_body)
+        self.assertIn("#13161c", css_body)
+
+        js = self.client.get("/static/control_panel.js")
+        self.assertEqual(js.status_code, 200)
+        js_body = js.get_data(as_text=True)
+        self.assertIn("/api/control/state", js_body)
+        self.assertIn("/api/control/fleet", js_body)
 
     def test_11_test_voice_uses_audio_service(self):
         with mock.patch.object(audio_service, "speak") as speak_mock:
@@ -232,8 +245,9 @@ class ControlPanelTests(unittest.TestCase):
         self.assertIn("open_workspace", types)
         self.assertNotIn("hud_toggle", types)
 
-    def test_16_fleet_workspace_caption_actions(self):
-        for action in ("workspace_minimize", "workspace_toggle_maximize", "workspace_close"):
+    def test_16_fleet_caption_actions(self):
+        for action in ("workspace_minimize", "workspace_toggle_maximize", "workspace_close",
+                       "control_panel_minimize", "control_panel_close"):
             self.pub_mock.reset_mock()
             resp = self.client.post("/api/control/fleet", json={"action": action})
             self.assertEqual(resp.status_code, 200)

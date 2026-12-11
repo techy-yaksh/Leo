@@ -951,6 +951,21 @@ fn spawn_hud_events_watcher(window: tauri::WebviewWindow, backend: tauri::Url, a
                             let _ = w.close();
                         }
                     }
+                    "control_panel_minimize" => {
+                        // Custom caption control: frameless panel minimise.
+                        log_line("control_panel_minimize received");
+                        if let Some(w) = app2.get_webview_window("control-panel") {
+                            let _ = w.minimize();
+                        }
+                    }
+                    "control_panel_close" => {
+                        // Custom caption control: close the panel window only
+                        // (the Island Pill, Workspace and backend keep running).
+                        log_line("control_panel_close received");
+                        if let Some(w) = app2.get_webview_window("control-panel") {
+                            let _ = w.close();
+                        }
+                    }
                     "hud_exit" => {
                         // Clean application exit on the main thread. RunEvent::Exit
                         // then runs shutdown_backend_child() (Job Object closes ->
@@ -995,10 +1010,11 @@ fn spawn_hud_events_watcher(window: tauri::WebviewWindow, backend: tauri::Url, a
 // ============================================================================
 // MOTHERSHIP CONTROL PANEL — dedicated second native window (Window 2)
 // ============================================================================
-// A real desktop control panel: 1160x760, centred, resizable, standard
-// decorations. Completely distinct from the frameless 220x38 Island Pill —
-// the pill's shaping, geometry authority and SSE watcher are untouched.
-// The panel lives at the backend's /control route (same host:port as /hud).
+// A real desktop control panel: 1160x760, centred, resizable, frameless with
+// its own Obsidian caption bar. Completely distinct from the frameless
+// 220x38 Island Pill — the pill's shaping, geometry authority and SSE watcher
+// are untouched. The panel lives at the backend's /control route (same
+// host:port as /hud).
 
 /// Derive the /control URL from the configured backend URL's scheme+host+port.
 fn control_panel_url() -> String {
@@ -1046,10 +1062,11 @@ fn open_control_panel_window(app: &AppHandle) {
             .inner_size(1160.0, 760.0)
             .min_inner_size(980.0, 640.0)
             .center()
+            .decorations(false)
             .resizable(true)
             .build()
         {
-            Ok(_) => log_line("control-panel window created (1160x760, decorated, resizable)"),
+            Ok(_) => log_line("control-panel window created (1160x760, frameless, resizable)"),
             Err(e) => log_line(&format!("control-panel build failed: {e}")),
         }
     });
