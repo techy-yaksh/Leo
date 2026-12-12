@@ -41,8 +41,13 @@ const PROVIDER_PRESETS = {
 const SURFACES = ["hud", "workspace", "vision"];
 const SURFACE_LABELS = { hud: "HUD / Island Pill", workspace: "Workspace", vision: "Vision" };
 
+const esc = (s) => String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
 let STATE = null;
 let toastTimer = null;
+let editProfileId = null;
 
 /* ==========================================================================
    TOAST + API
@@ -146,17 +151,22 @@ function profileCardHTML(entry, index) {
         ? '<span class="api-rank primary">#1 Primary</span>'
         : `<span class="api-rank">#${index + 1} Fallback</span>`;
     const enabled = entry.enabled !== false;
-    return `<div class="api-card${enabled ? "" : " disabled"}" data-id="${entry.id}" data-surface="${entry.surface}">` +
+    const baseUrl = entry.provider === "custom" && entry.base_url
+        ? `<div class="api-base-url" title="custom base URL">${esc(entry.base_url)}</div>`
+        : "";
+    return `<div class="api-card${enabled ? "" : " disabled"}" data-id="${esc(entry.id)}" data-surface="${esc(entry.surface)}">` +
         `<div class="api-top">${rank}` +
-        `<span class="pill provider-${entry.provider}">${entry.provider}</span>` +
-        `<span class="api-model" title="model">${entry.model || "default"}</span>` +
+        `<span class="pill provider-${esc(entry.provider)}">${esc(entry.provider)}</span>` +
+        `<span class="api-model" title="model">${esc(entry.model || "default")}</span>` +
         `</div>` +
         `<div class="api-mid">` +
-        `<span class="api-label">${entry.label || "API"}</span>` +
-        `<span class="api-key">${entry.key_hint || "—"}</span>` +
+        `<span class="api-label">${esc(entry.label || "API")}</span>` +
+        `<span class="api-key">${esc(entry.key_hint || "—")}</span>` +
         `</div>` +
+        baseUrl +
         `<div class="api-actions">` +
         `<button data-act="test" title="Send a 1-token ping">Test</button>` +
+        `<button data-act="edit" title="Edit label, model or base URL">Edit</button>` +
         (index === 0 ? "" : `<button data-act="promote" title="Move to #1 Primary">Set Primary</button>`) +
         `<button data-act="toggle" class="${enabled ? "on" : ""}" title="${enabled ? "Disable" : "Enable"}">${enabled ? "Enabled" : "Disabled"}</button>` +
         `<button class="danger" data-act="remove" title="Delete this API">Delete</button>` +
@@ -191,6 +201,11 @@ function wireProfileLists() {
             const card = btn.closest(".api-card");
             const id = card.dataset.id;
             const act = btn.dataset.act;
+            if (act === "edit") {
+                const entry = ((STATE.api_profiles || {})[surface] || []).find((e) => e.id === id);
+                if (entry) openApiModal(surface, entry);
+                return;
+            }
             if (act === "test") {
                 const original = btn.textContent;
                 btn.textContent = "Testing…";
@@ -235,20 +250,31 @@ function fillPresetChips(provider) {
     if (!base.value.trim()) base.placeholder = preset.baseUrl || "https://...";
 }
 
-function openApiModal(surface) {
+function openApiModal(surface, entry) {
+    const editing = !!entry;
+    editProfileId = editing ? entry.id : null;
+    $("api-modal-title").textContent = editing ? "Edit API" : "Add API";
     $("f-surface").value = SURFACES.includes(surface) ? surface : "hud";
-    $("f-label").value = "";
-    $("f-provider").value = "groq";
-    $("f-base-url").value = "";
+    $("f-surface").disabled = editing;  // surface is fixed for an existing entry
+    $("f-label").value = editing ? (entry.label || "") : "";
+    $("f-provider").value = editing ? (entry.provider || "groq") : "groq";
+    $("f-provider").disabled = editing;  // provider is fixed for an existing entry
+    $("f-base-url").value = editing ? (entry.base_url || "") : "";
     $("f-key").value = "";
-    $("f-model").value = PROVIDER_PRESETS.groq.models[0];
-    fillPresetChips("groq");
+    $("f-key").placeholder = editing ? "Leave blank to keep existing key" : "paste key…";
+    $("f-model").value = editing ? (entry.model || "")
+        : (PROVIDER_PRESETS[$("f-provider").value] || PROVIDER_PRESETS.groq).models[0];
+    fillPresetChips($("f-provider").value);
     $("api-modal").classList.add("open");
     $("api-modal").setAttribute("aria-hidden", "false");
     $("f-label").focus();
 }
 
 function closeApiModal() {
+    editProfileId = null;
+    $("f-surface").disabled = false;
+    $("f-provider").disabled = false;
+    $("f-key").placeholder = "paste key…";
     $("api-modal").classList.remove("open");
     $("api-modal").setAttribute("aria-hidden", "true");
 }
@@ -274,6 +300,24 @@ function wireApiModal() {
         fillPresetChips(provider);
     });
     $("api-modal-save").addEventListener("click", async () => {
+        const key = $("f-key").value.trim();
+        if (editProfileId) {
+            const body = {
+                action: "update",
+                id: editProfileId,
+                label: $("f-label").value.trim(),
+                base_url: $("f-base-url").value.trim(),
+                model: $("f-model").value.trim()
+            };
+            if (key) body.api_key = key;  // only send when the user typed a new key
+            try {
+                await profileAction(body);
+                toast("API updated — live clients hot-reloaded.");
+                closeApiModal();
+                await refreshFromServer();
+            } catch (e) { toast(String(e.message || e), true); }
+            return;
+        }
         const body = {
             action: "add",
             surface: $("f-surface").value,
@@ -281,7 +325,7 @@ function wireApiModal() {
             label: $("f-label").value.trim(),
             base_url: $("f-base-url").value.trim(),
             model: $("f-model").value.trim(),
-            api_key: $("f-key").value.trim()
+            api_key: key
         };
         if (!body.api_key) { toast("Paste an API key first.", true); return; }
         try {

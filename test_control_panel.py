@@ -240,6 +240,11 @@ class ControlPanelTests(unittest.TestCase):
         self.assertIn("/api/control/fleet", js_body)
         self.assertIn("/api/control/api_profiles", js_body)
         self.assertIn("applyStateToUI", js_body)
+        # Per-card Edit action + custom base URL display + edit-mode modal.
+        self.assertIn('data-act="edit"', js_body)
+        self.assertIn("api-base-url", js_body)
+        self.assertIn("Leave blank to keep existing key", js_body)
+        self.assertIn('action: "update"', js_body)
 
     def test_11_test_voice_uses_audio_service(self):
         with mock.patch.object(audio_service, "speak") as speak_mock:
