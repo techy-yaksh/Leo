@@ -13,11 +13,14 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import config
 from services import agent_service, audio_service, server_service, settings_service
 from services import speech_service, vision_service
+
+_POOL_ENVS = ("GROQ_API_KEYS", "GEMINI_API_KEYS", "OPENROUTER_API_KEYS")
 
 
 class ControlPanelTests(unittest.TestCase):
@@ -29,9 +32,18 @@ class ControlPanelTests(unittest.TestCase):
         with open(settings_service.ENV_PATH, "w", encoding="utf-8") as f:
             f.write("# temp control-panel env\n")
 
-        # Snapshot config attrs + os.environ for every editable key.
-        self._config_backup = {k: getattr(config, k, None) for k in settings_service.EDITABLE_KEYS}
-        self._env_backup = {k: os.environ.get(k) for k in settings_service.EDITABLE_KEYS}
+        # Temp API profile store (exists-but-empty => no .env seeding).
+        self._profiles_backup = settings_service.API_PROFILES_PATH
+        profiles_path = Path(tmp.name) / "api_profiles.json"
+        profiles_path.write_text(json.dumps({"hud": [], "workspace": [], "vision": []}),
+                                 encoding="utf-8")
+        settings_service.API_PROFILES_PATH = profiles_path
+        settings_service._profiles_cache = None
+
+        # Snapshot config attrs + os.environ for every editable key + pools.
+        backup_keys = settings_service.EDITABLE_KEYS + _POOL_ENVS
+        self._config_backup = {k: getattr(config, k, None) for k in backup_keys}
+        self._env_backup = {k: os.environ.get(k) for k in backup_keys}
 
         self.client = server_service.app.test_client()
 
@@ -52,6 +64,8 @@ class ControlPanelTests(unittest.TestCase):
             else:
                 os.environ[key] = value
         settings_service.ENV_PATH = config.ENV_PATH
+        settings_service.API_PROFILES_PATH = self._profiles_backup
+        settings_service._profiles_cache = None
         self._tmp.cleanup()
 
     # ==========================================================================
@@ -200,18 +214,32 @@ class ControlPanelTests(unittest.TestCase):
         self.assertIn("Ships", body)
         self.assertIn("/static/control_panel.css", body)
         self.assertIn("/static/control_panel.js", body)
+        # TTS voice dropdown is populated server-side (never blank on load).
+        self.assertIn('<select id="tts-voice">', body)
+        self.assertIn('<option value="en-GB-RyanNeural">', body)
+        self.assertIn('<option value="en-IN-PrabhatNeural">', body)
+        self.assertIn('<option value="en-US-JennyNeural">', body)
+        # Surface-first API manager is present.
+        self.assertIn("+ Add HUD API", body)
+        self.assertIn("+ Add Workspace API", body)
+        self.assertIn("+ Add Vision API", body)
+        self.assertIn('id="api-modal"', body)
 
         css = self.client.get("/static/control_panel.css")
         self.assertEqual(css.status_code, 200)
         css_body = css.get_data(as_text=True)
         self.assertIn("--bg-canvas", css_body)
         self.assertIn("#13161c", css_body)
+        self.assertIn("color-scheme: dark", css_body)
+        self.assertIn("select, select option", css_body)
 
         js = self.client.get("/static/control_panel.js")
         self.assertEqual(js.status_code, 200)
         js_body = js.get_data(as_text=True)
         self.assertIn("/api/control/state", js_body)
         self.assertIn("/api/control/fleet", js_body)
+        self.assertIn("/api/control/api_profiles", js_body)
+        self.assertIn("applyStateToUI", js_body)
 
     def test_11_test_voice_uses_audio_service(self):
         with mock.patch.object(audio_service, "speak") as speak_mock:
@@ -435,6 +463,177 @@ class ControlPanelTests(unittest.TestCase):
         provider, model, fallback = ag._surface_routing("pill")
         self.assertEqual(provider, config.PILL_PROVIDER)
         self.assertEqual(model, config.PILL_MODEL)
+
+    # ==========================================================================
+    # Surface API profiles: CRUD, isolation, masking
+    # ==========================================================================
+    def _add_profile(self, surface, provider, api_key, label="", model="", base_url=""):
+        payload = {"action": "add", "surface": surface, "provider": provider,
+                   "api_key": api_key, "label": label, "model": model, "base_url": base_url}
+        with mock.patch.object(agent_service, "refresh_clients", return_value=True), \
+             mock.patch.object(speech_service, "refresh_clients", return_value=True), \
+             mock.patch.object(vision_service, "refresh_clients", return_value=True):
+            return self.client.post("/api/control/api_profiles", json=payload)
+
+    def _profiles_state(self):
+        return self.client.get("/api/control/state").get_json()["api_profiles"]
+
+    def test_24_api_profiles_surface_isolation_and_crud(self):
+        resp = self._add_profile("hud", "groq", "gsk_hud_key_1111", label="Groq Voice #1",
+                                 model="openai/gpt-oss-120b")
+        self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True))
+        resp = self._add_profile("workspace", "openrouter", "sk-or-ws-2222", label="OpenRouter Free",
+                                 model="openrouter/free")
+        self.assertEqual(resp.status_code, 200)
+        resp = self._add_profile("vision", "gemini", "AIzaVision3333", label="Gemini Vision",
+                                 model="gemini-3.8-flash")
+        self.assertEqual(resp.status_code, 200)
+
+        prof = self._profiles_state()
+        self.assertEqual(len(prof["hud"]), 1)
+        self.assertEqual(len(prof["workspace"]), 1)
+        self.assertEqual(len(prof["vision"]), 1)
+        self.assertEqual(prof["hud"][0]["surface"], "hud")
+        self.assertEqual(prof["workspace"][0]["provider"], "openrouter")
+        self.assertEqual(prof["vision"][0]["provider"], "gemini")
+
+        # add a second workspace entry, then promote it to #1
+        self._add_profile("workspace", "groq", "gsk_ws_key_4444", label="Workspace Groq")
+        prof = self._profiles_state()
+        second_id = prof["workspace"][1]["id"]
+        with mock.patch.object(agent_service, "refresh_clients", return_value=True), \
+             mock.patch.object(speech_service, "refresh_clients", return_value=True), \
+             mock.patch.object(vision_service, "refresh_clients", return_value=True):
+            resp = self.client.post("/api/control/api_profiles",
+                                    json={"action": "promote", "id": second_id})
+        self.assertEqual(resp.status_code, 200)
+        prof = self._profiles_state()
+        self.assertEqual(prof["workspace"][0]["id"], second_id)
+
+        # toggle hud -> disabled
+        hud_id = prof["hud"][0]["id"]
+        with mock.patch.object(agent_service, "refresh_clients", return_value=True), \
+             mock.patch.object(speech_service, "refresh_clients", return_value=True), \
+             mock.patch.object(vision_service, "refresh_clients", return_value=True):
+            resp = self.client.post("/api/control/api_profiles",
+                                    json={"action": "toggle", "id": hud_id})
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(self._profiles_state()["hud"][0]["enabled"])
+
+        # remove vision entry
+        vision_id = prof["vision"][0]["id"]
+        with mock.patch.object(agent_service, "refresh_clients", return_value=True), \
+             mock.patch.object(speech_service, "refresh_clients", return_value=True), \
+             mock.patch.object(vision_service, "refresh_clients", return_value=True):
+            resp = self.client.post("/api/control/api_profiles",
+                                    json={"action": "remove", "id": vision_id})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self._profiles_state()["vision"], [])
+
+        # .env legacy keys stay synchronized (grouped by provider).
+        with open(settings_service.ENV_PATH, "r", encoding="utf-8") as f:
+            env_text = f.read()
+        self.assertIn("GROQ_API_KEYS", env_text)
+        self.assertIn("OPENROUTER_API_KEYS", env_text)
+        self.assertIn("gsk_ws_key_4444", os.environ["GROQ_API_KEYS"])
+        self.assertEqual(os.environ["OPENROUTER_API_KEYS"], "sk-or-ws-2222")
+
+        # invalid payloads rejected
+        bad = [
+            {"action": "add", "surface": "mars", "provider": "groq", "api_key": "k"},
+            {"action": "add", "surface": "hud", "provider": "azure", "api_key": "k"},
+            {"action": "add", "surface": "hud", "provider": "custom", "api_key": "k",
+             "model": "m", "base_url": ""},
+            {"action": "promote", "id": "nope"},
+        ]
+        for payload in bad:
+            resp = self.client.post("/api/control/api_profiles", json=payload)
+            self.assertEqual(resp.status_code, 400, f"should reject: {payload}")
+
+    def test_25_api_profiles_never_leak_raw_keys(self):
+        raw = "gsk_verysecret_9999abcd"
+        self._add_profile("hud", "groq", raw, label="Secret HUD")
+        body = self.client.get("/api/control/state").get_data(as_text=True)
+        self.assertNotIn(raw, body)
+        entry = json.loads(body)["api_profiles"]["hud"][0]
+        self.assertNotIn("api_key", entry)
+        self.assertEqual(entry["key_hint"], settings_service.mask_secret(raw))
+        # profile_action responses are masked too
+        with mock.patch.object(agent_service, "refresh_clients", return_value=True), \
+             mock.patch.object(speech_service, "refresh_clients", return_value=True), \
+             mock.patch.object(vision_service, "refresh_clients", return_value=True):
+            resp = self.client.post("/api/control/api_profiles",
+                                    json={"action": "add", "surface": "workspace",
+                                          "provider": "groq", "api_key": "gsk_wssecret_8888wxyz"})
+        self.assertNotIn("gsk_wssecret_8888wxyz", resp.get_data(as_text=True))
+
+    def test_26_agent_routes_surface_profiles_and_rotates_429(self):
+        from types import SimpleNamespace
+        from services import agent_service as ag
+
+        self._add_profile("hud", "groq", "gsk_hud_rot_1", label="HUD #1")
+        self._add_profile("hud", "groq", "gsk_hud_rot_2", label="HUD #2")
+        self._add_profile("workspace", "groq", "gsk_ws_rot_1", label="WS #1")
+
+        def _resp(text):
+            return SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=text, tool_calls=None))])
+
+        rate_client = mock.Mock()
+        rate_client.chat.completions.create.side_effect = RuntimeError("429 rate limited")
+        hud_client = mock.Mock()
+        hud_client.chat.completions.create.return_value = _resp("hud ok")
+        ws_client = mock.Mock()
+        ws_client.chat.completions.create.return_value = _resp("ws ok")
+        clients = {"gsk_hud_rot_1": rate_client, "gsk_hud_rot_2": hud_client,
+                   "gsk_ws_rot_1": ws_client}
+
+        with mock.patch.object(ag, "_client_for",
+                               side_effect=lambda p, k, b=None: clients.get(k)):
+            # Pill -> hud profiles only: #1 429s, #2 answers.
+            resp, provider = ag.call_with_rotation(
+                "pill", messages=[{"role": "user", "content": "hi"}])
+            self.assertEqual(resp.choices[0].message.content, "hud ok")
+            self.assertEqual(provider, "groq")
+            self.assertEqual(rate_client.chat.completions.create.call_count, 1)
+            ws_client.chat.completions.create.assert_not_called()
+
+            # Workspace -> workspace profiles first (its own key answers).
+            resp, provider = ag.call_with_rotation(
+                "workspace", messages=[{"role": "user", "content": "hi"}])
+            self.assertEqual(resp.choices[0].message.content, "ws ok")
+            ws_client.chat.completions.create.assert_called_once()
+
+            # Disable the workspace entry -> workspace falls back to hud entries.
+            settings_service._profiles_cache["workspace"][0]["enabled"] = False
+            settings_service._profiles_cache["hud"][1]["enabled"] = True
+            resp, provider = ag.call_with_rotation(
+                "workspace", messages=[{"role": "user", "content": "hi"}])
+            self.assertEqual(resp.choices[0].message.content, "hud ok")
+
+    def test_27_vision_prefers_vision_profiles_then_falls_back(self):
+        from services import vision_service as vs
+
+        self._add_profile("vision", "gemini", "AIzaVisionPrimary", label="Vision Primary",
+                          model="gemini-3.8-flash")
+        with mock.patch.object(vs, "_vision_via_gemini", return_value="vision ok") as g:
+            out = vs._analyze_with_routing("describe", "b64data")
+        self.assertEqual(out, "vision ok")
+        self.assertEqual(g.call_args.args[0], "AIzaVisionPrimary")
+
+        # Remove vision entry -> falls back to a hud gemini profile.
+        prof = self._profiles_state()
+        vid = prof["vision"][0]["id"]
+        with mock.patch.object(agent_service, "refresh_clients", return_value=True), \
+             mock.patch.object(speech_service, "refresh_clients", return_value=True), \
+             mock.patch.object(vision_service, "refresh_clients", return_value=True):
+            self.client.post("/api/control/api_profiles", json={"action": "remove", "id": vid})
+        self._add_profile("hud", "gemini", "AIzaHudFallback", label="HUD Gemini",
+                          model="gemini-2.5-flash")
+        with mock.patch.object(vs, "_vision_via_gemini", return_value="fallback ok") as g2:
+            out = vs._analyze_with_routing("describe", "b64data")
+        self.assertEqual(out, "fallback ok")
+        self.assertEqual(g2.call_args.args[0], "AIzaHudFallback")
 
 
 if __name__ == "__main__":

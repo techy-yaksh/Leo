@@ -22,10 +22,12 @@ services (agent/speech/audio) are imported lazily inside functions to keep
 import order safe for tests.
 """
 
+import json
 import os
 import re
 import subprocess
 import threading
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
@@ -280,6 +282,305 @@ def key_pool_action(action: str, provider: str, api_key: Optional[str] = None,
 
 
 # ==============================================================================
+# SURFACE API PROFILES (data/api_profiles.json)
+# ==============================================================================
+# Structured, unlimited per-surface API entries. Replaces the rigid 3-provider
+# layout while .env legacy keys stay synchronized for backward compatibility.
+# Raw api_key values live ONLY in this file (gitignored under data/) and in
+# memory; GET/SSE surfaces expose masked hints only.
+
+API_PROFILES_PATH: Path = Path(config.BASE_DIR) / "data" / "api_profiles.json"
+
+SURFACES: tuple[str, ...] = ("hud", "workspace", "vision")
+PROFILE_PROVIDERS: tuple[str, ...] = ("groq", "gemini", "openrouter", "custom")
+
+_DEFAULT_PROFILE_MODELS: dict[str, str] = {
+    "groq": "openai/gpt-oss-120b",
+    "gemini": "gemini-3.8-flash",
+    "openrouter": "openrouter/free",
+    "custom": "gpt-4o-mini",
+}
+_DEFAULT_PROFILE_BASE_URLS: dict[str, str] = {
+    "groq": "",
+    "gemini": "",
+    "openrouter": config.OPENROUTER_BASE_URL,
+    "custom": "",
+}
+
+_profiles_lock = threading.Lock()
+_profiles_cache: Optional[dict] = None
+
+
+def _empty_profiles() -> dict:
+    return {surface: [] for surface in SURFACES}
+
+
+def _new_profile(surface: str, provider: str, api_key: str, label: str = "",
+                 model: str = "", base_url: str = "") -> dict:
+    return {
+        "id": uuid.uuid4().hex[:8],
+        "surface": surface,
+        "label": (label or f"{provider.title()} API")[:60],
+        "provider": provider,
+        "base_url": base_url or _DEFAULT_PROFILE_BASE_URLS.get(provider, ""),
+        "model": model or _DEFAULT_PROFILE_MODELS.get(provider, ""),
+        "api_key": api_key,
+        "enabled": True,
+    }
+
+
+def _seed_profiles_from_env() -> dict:
+    """Seed hud/workspace profiles from legacy .env keys (first run only)."""
+    profiles = _empty_profiles()
+    for i, key in enumerate(get_key_pool("groq")):
+        profiles["hud"].append(_new_profile("hud", "groq", key, label=f"Groq Fast #{i + 1}"))
+    for i, key in enumerate(get_key_pool("openrouter")):
+        profiles["workspace"].append(_new_profile("workspace", "openrouter", key, label=f"OpenRouter #{i + 1}"))
+    for i, key in enumerate(get_key_pool("gemini")):
+        profiles["workspace"].append(_new_profile("workspace", "gemini", key, label=f"Gemini #{i + 1}"))
+    return profiles
+
+
+def _sanitize_profiles(data: dict) -> dict:
+    clean = _empty_profiles()
+    for surface in SURFACES:
+        entries = data.get(surface) if isinstance(data.get(surface), list) else []
+        for e in entries:
+            if not isinstance(e, dict):
+                continue
+            provider = str(e.get("provider", "")).strip().lower()
+            if provider not in PROFILE_PROVIDERS:
+                continue
+            api_key = str(e.get("api_key", "") or "").strip()
+            if not api_key:
+                continue
+            clean[surface].append({
+                "id": str(e.get("id") or uuid.uuid4().hex[:8])[:16],
+                "surface": surface,
+                "label": str(e.get("label", "") or f"{provider.title()} API")[:60],
+                "provider": provider,
+                "base_url": str(e.get("base_url", "") or _DEFAULT_PROFILE_BASE_URLS.get(provider, "")),
+                "model": str(e.get("model", "") or _DEFAULT_PROFILE_MODELS.get(provider, "")),
+                "api_key": api_key,
+                "enabled": bool(e.get("enabled", True)),
+            })
+    return clean
+
+
+def _load_profiles() -> dict:
+    global _profiles_cache
+    if _profiles_cache is not None:
+        return _profiles_cache
+    data: Any = None
+    try:
+        if API_PROFILES_PATH.is_file():
+            data = json.loads(API_PROFILES_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        data = None
+    if not isinstance(data, dict):
+        data = _seed_profiles_from_env()
+        _profiles_cache = _sanitize_profiles(data)
+        _save_profiles(_profiles_cache)
+        return _profiles_cache
+    _profiles_cache = _sanitize_profiles(data)
+    return _profiles_cache
+
+
+def _sync_legacy_env_from_profiles(data: dict) -> None:
+    """Mirror profiles into .env legacy key pools (backward compatibility)."""
+    by_provider: dict[str, list[str]] = {p: [] for p in ("groq", "gemini", "openrouter")}
+    for surface in SURFACES:
+        for e in data.get(surface, []):
+            provider = e.get("provider")
+            key = e.get("api_key")
+            if provider in by_provider and key and key not in by_provider[provider]:
+                by_provider[provider].append(key)
+    for provider, keys in by_provider.items():
+        env_name = PROVIDER_POOL_ENVS[provider]
+        joined = ",".join(keys)
+        try:
+            dotenv.set_key(str(ENV_PATH), env_name, joined, quote_mode="always")
+        except Exception:
+            pass
+        os.environ[env_name] = joined
+        setattr(config, PROVIDER_CONFIG_ATTRS[provider], list(keys))
+        legacy_name = PROVIDER_LEGACY_KEYS.get(provider)
+        if legacy_name:
+            primary = keys[0] if keys else ""
+            os.environ[legacy_name] = primary
+            setattr(config, legacy_name, primary)
+
+
+def _save_profiles(data: dict) -> None:
+    global _profiles_cache
+    _profiles_cache = data
+    try:
+        API_PROFILES_PATH.parent.mkdir(parents=True, exist_ok=True)
+        API_PROFILES_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except Exception as e:
+        print(f"[API Profiles] persist failed: {e}")
+    _sync_legacy_env_from_profiles(data)
+
+
+def _mask_profile(entry: dict) -> dict:
+    out = {k: v for k, v in entry.items() if k != "api_key"}
+    out["key_hint"] = mask_secret(entry.get("api_key", ""))
+    return out
+
+
+def get_api_profiles_masked() -> dict:
+    """Masked surface profile lists for the Control Panel (no raw keys)."""
+    data = _load_profiles()
+    return {surface: [_mask_profile(e) for e in data[surface]] for surface in SURFACES}
+
+
+def get_enabled_profiles(surface: str) -> list[dict]:
+    """Enabled raw profiles for a surface in priority order (module use only)."""
+    data = _load_profiles()
+    return [dict(e) for e in data.get(surface, []) if e.get("enabled", True)]
+
+
+def _find_profile(profile_id: str) -> tuple[Optional[str], Optional[dict]]:
+    data = _load_profiles()
+    for surface in SURFACES:
+        for entry in data[surface]:
+            if entry.get("id") == profile_id:
+                return surface, entry
+    return None, None
+
+
+def _test_profile(entry: dict) -> dict:
+    """Minimal 1-token ping with this entry's provider/base_url/model/key."""
+    import time
+    start = time.time()
+    provider = entry.get("provider")
+    key = entry.get("api_key") or ""
+    model = entry.get("model") or _DEFAULT_PROFILE_MODELS.get(provider, "")
+    try:
+        if provider == "gemini":
+            from google import genai
+            client = genai.Client(api_key=key)
+            client.models.generate_content(
+                model=model,
+                contents="Reply OK",
+                config={"max_output_tokens": 8},
+            )
+        else:
+            from groq import Groq
+            base_url = (entry.get("base_url") or "").strip() or None
+            client = Groq(api_key=key, base_url=base_url)
+            client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": "Reply OK"}],
+                max_tokens=5,
+            )
+        return {"ok": True, "latency_ms": int((time.time() - start) * 1000)}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:300]}
+
+
+def profile_action(payload: dict) -> dict:
+    """Surface API profile CRUD: add / promote / toggle / update / remove / test."""
+    payload = payload or {}
+    action = str(payload.get("action", "")).strip().lower()
+    profile_id = str(payload.get("id", "")).strip()
+
+    if action == "test":
+        _, entry = _find_profile(profile_id)
+        if entry is None:
+            return {"ok": False, "error": "unknown profile id"}
+        return _test_profile(entry)
+
+    with _profiles_lock:
+        data = _load_profiles()
+        surface = str(payload.get("surface", "")).strip().lower()
+
+        if action == "add":
+            if surface not in SURFACES:
+                return {"ok": False, "error": f"surface must be one of {', '.join(SURFACES)}."}
+            provider = str(payload.get("provider", "")).strip().lower()
+            if provider not in PROFILE_PROVIDERS:
+                return {"ok": False, "error": f"provider must be one of {', '.join(PROFILE_PROVIDERS)}."}
+            api_key = str(payload.get("api_key", "") or "").strip()
+            if not api_key or not _SECRET_RE.match(api_key):
+                return {"ok": False, "error": "api_key: invalid key format (no whitespace allowed)."}
+            model = str(payload.get("model", "") or "").strip() or _DEFAULT_PROFILE_MODELS.get(provider, "")
+            if not _MODEL_RE.match(model):
+                return {"ok": False, "error": "model: invalid model name."}
+            base_url = str(payload.get("base_url", "") or "").strip()
+            if base_url and not base_url.startswith(("http://", "https://")):
+                return {"ok": False, "error": "base_url must start with http:// or https://."}
+            if provider == "custom" and not base_url:
+                return {"ok": False, "error": "custom provider requires a base_url."}
+            entry = _new_profile(surface, provider, api_key,
+                                 label=str(payload.get("label", "") or "").strip(),
+                                 model=model, base_url=base_url)
+            data[surface].append(entry)
+            result_surface = surface
+        else:
+            found_surface, entry = None, None
+            for s in SURFACES:
+                for e in data[s]:
+                    if e.get("id") == profile_id:
+                        found_surface, entry = s, e
+                        break
+                if entry is not None:
+                    break
+            if entry is None:
+                return {"ok": False, "error": "unknown profile id"}
+            surface, result_surface = found_surface, found_surface
+
+            if action == "promote":
+                data[surface].remove(entry)
+                data[surface].insert(0, entry)
+            elif action == "toggle":
+                entry["enabled"] = not bool(entry.get("enabled", True))
+            elif action == "update":
+                for field in ("label", "model", "base_url"):
+                    if field not in payload:
+                        continue
+                    value = str(payload.get(field, "") or "").strip()
+                    if field == "model":
+                        if not _MODEL_RE.match(value):
+                            return {"ok": False, "error": "model: invalid model name."}
+                    elif field == "base_url" and value and not value.startswith(("http://", "https://")):
+                        return {"ok": False, "error": "base_url must start with http:// or https://."}
+                    elif field == "label":
+                        value = value[:60]
+                    entry[field] = value
+            elif action == "remove":
+                data[surface].remove(entry)
+            else:
+                return {"ok": False, "error": f"unknown profile action: {action!r}"}
+
+        _save_profiles(data)
+
+    # Hot-reload live clients + broadcast (key NAMES only, never values).
+    try:
+        from services import agent_service
+        from services import speech_service
+        from services import vision_service
+        agent_service.refresh_clients()
+        speech_service.refresh_clients()
+        vision_service.refresh_clients()
+        clients_reloaded = True
+    except Exception:
+        clients_reloaded = False
+
+    publish_hud_event("settings_updated", {
+        "applied": [f"api_profiles:{result_surface}"],
+        "clients_reloaded": clients_reloaded,
+        "cues_refreshed": False,
+        "needs_restart": [],
+    })
+    return {
+        "ok": True,
+        "surface": result_surface,
+        "api_profiles": get_api_profiles_masked(),
+    }
+
+
+# ==============================================================================
 # SETTINGS READ
 # ==============================================================================
 
@@ -329,6 +630,7 @@ def get_state() -> dict:
     return {
         "secrets": get_secret_status(),
         "key_pools": get_key_status(),
+        "api_profiles": get_api_profiles_masked(),
         "settings": get_settings(),
     }
 

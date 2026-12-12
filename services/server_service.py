@@ -1041,6 +1041,18 @@ def control_keys():
     return jsonify(result), (200 if result.get("ok") else 400)
 
 
+@app.route('/api/control/api_profiles', methods=['POST'])
+def control_api_profiles():
+    """Surface API profile CRUD: add / promote / toggle / update / remove / test.
+
+    Accepts {"action": "...", "surface": "hud|workspace|vision", "id": "...",
+    plus add fields (label, provider, base_url, model, api_key)}. Responses
+    carry masked key hints only — raw api_key values are NEVER echoed."""
+    data = request.json or {}
+    result = settings_service.profile_action(data)
+    return jsonify(result), (200 if result.get("ok") else 400)
+
+
 # ==============================================================================
 # WORKSPACE — full-screen chat app + SQLite thread history
 # ==============================================================================

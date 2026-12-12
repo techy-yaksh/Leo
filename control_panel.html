@@ -75,88 +75,62 @@
         <main class="main">
             <section class="view active" id="view-keys">
                 <div class="view-title">API Keys &amp; Models</div>
-                <div class="view-sub">Secrets live in .env and hot-reload into live clients — no restart required.</div>
-                <div class="card-grid">
-                    <div class="card">
-                        <h3>API Keys</h3>
-                        <div class="row">
-                            <span class="row-label">Groq API Key</span>
-                            <span class="badge" id="badge-groq">—</span>
-                            <span class="row-value" id="hint-groq"></span>
+                <div class="view-sub">Route unlimited API keys per surface. Entries rotate automatically on rate limits; raw keys never leave this machine.</div>
+
+                <section class="surface-section" id="surface-hud">
+                    <div class="surface-head">
+                        <div class="surface-heading">
+                            <h3>HUD / Island Pill APIs</h3>
+                            <p class="surface-desc">Fast voice &amp; ambient HUD responses</p>
                         </div>
-                        <div class="row row-input">
-                            <input type="password" id="in-groq" placeholder="gsk_..." autocomplete="off" spellcheck="false" />
-                            <button class="primary" id="btn-groq-update">Update</button>
-                            <button class="danger" id="btn-groq-clear">Clear</button>
-                        </div>
-                        <div class="row">
-                            <span class="row-label">Gemini API Key</span>
-                            <span class="badge" id="badge-gemini">—</span>
-                            <span class="row-value" id="hint-gemini"></span>
-                        </div>
-                        <div class="row row-input">
-                            <input type="password" id="in-gemini" placeholder="AIza..." autocomplete="off" spellcheck="false" />
-                            <button class="primary" id="btn-gemini-update">Update</button>
-                            <button class="danger" id="btn-gemini-clear">Clear</button>
-                        </div>
-                        <div class="hint">Hints show only the first and last four characters. Raw keys are never returned by the backend.</div>
+                        <button class="primary add-api-btn" data-surface="hud">+ Add HUD API</button>
                     </div>
-                    <div class="card">
-                        <h3>Models</h3>
-                        <div class="row">
-                            <span class="row-label">Groq LLM</span>
-                            <select id="sel-groq-model"></select>
-                            <input type="text" id="in-groq-model" placeholder="custom model id" class="custom-model" spellcheck="false" />
-                            <button class="primary" id="btn-groq-model">Apply</button>
+                    <div class="api-list" id="list-hud"></div>
+                </section>
+
+                <section class="surface-section" id="surface-workspace">
+                    <div class="surface-head">
+                        <div class="surface-heading">
+                            <h3>Workspace APIs</h3>
+                            <p class="surface-desc">Heavy coding, architecture &amp; long-form threads</p>
                         </div>
-                        <div class="row">
-                            <span class="row-label">Gemini Vision</span>
-                            <select id="sel-gemini-model"></select>
-                            <input type="text" id="in-gemini-model" placeholder="custom model id" class="custom-model" spellcheck="false" />
-                            <button class="primary" id="btn-gemini-model">Apply</button>
-                        </div>
-                        <div class="row">
-                            <span class="row-label">Whisper STT</span>
-                            <select id="sel-stt-model"></select>
-                            <input type="text" id="in-stt-model" placeholder="custom model id" class="custom-model" spellcheck="false" />
-                            <button class="primary" id="btn-stt-model">Apply</button>
-                        </div>
+                        <button class="primary add-api-btn" data-surface="workspace">+ Add Workspace API</button>
                     </div>
-                    <div class="card">
-                        <h3>Surface Routing</h3>
-                        <div class="row">
-                            <span class="row-label">Island Pill</span>
-                            <select id="sel-pill-provider"></select>
-                            <select id="sel-pill-model"></select>
-                            <button class="primary" id="btn-pill-route">Apply</button>
+                    <div class="api-list" id="list-workspace"></div>
+                </section>
+
+                <section class="surface-section" id="surface-vision">
+                    <div class="surface-head">
+                        <div class="surface-heading">
+                            <h3>Screen Capture (Vision) APIs</h3>
+                            <p class="surface-desc">Screenshot &amp; multimodal screen analysis</p>
                         </div>
-                        <div class="row">
-                            <span class="row-label">Pill fallback</span>
-                            <select id="sel-pill-fallback"></select>
-                        </div>
-                        <div class="row">
-                            <span class="row-label">Workspace</span>
-                            <select id="sel-workspace-provider"></select>
-                            <select id="sel-workspace-model"></select>
-                            <button class="primary" id="btn-workspace-route">Apply</button>
-                        </div>
-                        <div class="row">
-                            <span class="row-label">Workspace fallback</span>
-                            <select id="sel-workspace-fallback"></select>
-                        </div>
-                        <div class="row">
-                            <span class="row-label">Vision</span>
-                            <select id="sel-vision-provider"></select>
-                            <select id="sel-vision-model"></select>
-                            <button class="primary" id="btn-vision-route">Apply</button>
-                        </div>
-                        <div class="hint">Pill handles quick commands; Workspace routes to its own provider for heavy tasks. On 429/401/403 keys rotate, then traffic fails over to the fallback provider.</div>
+                        <button class="primary add-api-btn" data-surface="vision">+ Add Vision API</button>
                     </div>
-                    <div class="card">
-                        <h3>Key Vault &mdash; multi-key rotation</h3>
-                        <div id="vault-groups"></div>
-                        <div class="hint">The first chip is the PRIMARY key. Promote promotes a key to primary; Remove drops it. Keys persist to .env and hot-reload live clients.</div>
+                    <div class="api-list" id="list-vision"></div>
+                </section>
+
+                <div class="card">
+                    <h3>Default Models</h3>
+                    <div class="row">
+                        <span class="row-label">Groq LLM</span>
+                        <select id="sel-groq-model"></select>
+                        <input type="text" id="in-groq-model" placeholder="custom model id" class="custom-model" spellcheck="false" />
+                        <button class="primary" id="btn-groq-model">Apply</button>
                     </div>
+                    <div class="row">
+                        <span class="row-label">Gemini Vision</span>
+                        <select id="sel-gemini-model"></select>
+                        <input type="text" id="in-gemini-model" placeholder="custom model id" class="custom-model" spellcheck="false" />
+                        <button class="primary" id="btn-gemini-model">Apply</button>
+                    </div>
+                    <div class="row">
+                        <span class="row-label">Whisper STT</span>
+                        <select id="sel-stt-model"></select>
+                        <input type="text" id="in-stt-model" placeholder="custom model id" class="custom-model" spellcheck="false" />
+                        <button class="primary" id="btn-stt-model">Apply</button>
+                    </div>
+                    <div class="hint">Defaults apply when a surface API entry leaves its model blank. Raw keys are never returned by the backend.</div>
                 </div>
             </section>
 
@@ -167,7 +141,17 @@
                     <h3>Voice</h3>
                     <div class="row">
                         <span class="row-label">TTS Voice</span>
-                        <select id="sel-voice"></select>
+                        <select id="tts-voice">
+                            <option value="en-GB-RyanNeural">en-GB-RyanNeural — British Male (Default)</option>
+                            <option value="en-GB-ThomasNeural">en-GB-ThomasNeural — British Male (Calm)</option>
+                            <option value="en-GB-SoniaNeural">en-GB-SoniaNeural — British Female</option>
+                            <option value="en-IN-PrabhatNeural">en-IN-PrabhatNeural — Indian Male</option>
+                            <option value="en-IN-NeerjaNeural">en-IN-NeerjaNeural — Indian Female</option>
+                            <option value="en-US-GuyNeural">en-US-GuyNeural — US Male</option>
+                            <option value="en-US-ChristopherNeural">en-US-ChristopherNeural — US Male (Deep)</option>
+                            <option value="en-US-AriaNeural">en-US-AriaNeural — US Female</option>
+                            <option value="en-US-JennyNeural">en-US-JennyNeural — US Female (Warm)</option>
+                        </select>
                         <input type="text" id="in-voice" placeholder="custom voice name" class="custom-model" spellcheck="false" />
                     </div>
                     <div class="row">
@@ -282,6 +266,61 @@
                 </div>
             </section>
         </main>
+    </div>
+
+    <!-- ================= Add API Profile modal ================= -->
+    <div class="modal-overlay" id="api-modal" aria-hidden="true">
+        <div class="modal-card api-modal-card" role="dialog" aria-modal="true" aria-labelledby="api-modal-title">
+            <div class="modal-head">
+                <div>
+                    <div class="modal-kicker">API Profile Builder</div>
+                    <div class="modal-title" id="api-modal-title">Add API</div>
+                </div>
+                <button class="modal-close" id="api-modal-close" aria-label="Close">
+                    <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.4 2.4l5.2 5.2M7.6 2.4L2.4 7.6" stroke="currentColor" stroke-width="1.2"/></svg>
+                </button>
+            </div>
+            <div class="form-grid">
+                <label class="field">
+                    <span>Surface</span>
+                    <select id="f-surface">
+                        <option value="hud">HUD / Island Pill</option>
+                        <option value="workspace">Workspace</option>
+                        <option value="vision">Vision</option>
+                    </select>
+                </label>
+                <label class="field">
+                    <span>Nickname / Label</span>
+                    <input type="text" id="f-label" placeholder="Groq Voice #2" maxlength="60" spellcheck="false" />
+                </label>
+                <label class="field">
+                    <span>Provider</span>
+                    <select id="f-provider">
+                        <option value="groq">Groq</option>
+                        <option value="gemini">Google Gemini</option>
+                        <option value="openrouter">OpenRouter</option>
+                        <option value="custom">Custom OpenAI-Compatible</option>
+                    </select>
+                </label>
+                <label class="field">
+                    <span>Base URL <em>(optional)</em></span>
+                    <input type="text" id="f-base-url" placeholder="https://..." spellcheck="false" />
+                </label>
+                <label class="field field-wide">
+                    <span>Model</span>
+                    <input type="text" id="f-model" placeholder="openai/gpt-oss-120b" spellcheck="false" />
+                    <div class="preset-chips" id="f-model-chips"></div>
+                </label>
+                <label class="field field-wide">
+                    <span>API Key</span>
+                    <input type="password" id="f-key" placeholder="paste key…" autocomplete="off" spellcheck="false" />
+                </label>
+            </div>
+            <div class="modal-actions">
+                <button id="api-modal-cancel">Cancel</button>
+                <button class="primary" id="api-modal-save">Save &amp; Add</button>
+            </div>
+        </div>
     </div>
 
     <div id="toast"></div>

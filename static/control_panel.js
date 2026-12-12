@@ -9,21 +9,37 @@ const $ = (id) => document.getElementById(id);
 const MODEL_OPTIONS = {
     GROQ_MODEL: ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile", "moonshotai/kimi-k2-instruct"],
     GEMINI_MODEL: ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro"],
-    STT_MODEL: ["whisper-large-v3-turbo", "whisper-large-v3"],
-    PILL_MODEL: ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile", "moonshotai/kimi-k2-instruct"],
-    WORKSPACE_MODEL: ["openrouter/free", "openai/gpt-oss-120b", "deepseek/deepseek-chat-v3.1", "qwen/qwen3-235b-a22b"],
-    VISION_MODEL: ["gemini-3.8-flash", "gemini-2.5-flash", "meta-llama/llama-4-scout-17b-16e-instruct"]
+    STT_MODEL: ["whisper-large-v3-turbo", "whisper-large-v3"]
 };
 
-const SECRET_IDS = { GROQ_API_KEY: "groq", GEMINI_API_KEY: "gemini" };
+/* Surface API profile builder: provider presets for the Add API modal. */
+const PROVIDER_PRESETS = {
+    groq: {
+        label: "Groq",
+        baseUrl: "",
+        models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.1-8b-instant",
+                 "llama-3.3-70b-versatile", "moonshotai/kimi-k2-instruct"]
+    },
+    gemini: {
+        label: "Gemini",
+        baseUrl: "",
+        models: ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro"]
+    },
+    openrouter: {
+        label: "OpenRouter",
+        baseUrl: "https://openrouter.ai/api/v1",
+        models: ["openrouter/free", "openai/gpt-oss-120b", "deepseek/deepseek-chat-v3.1",
+                 "qwen/qwen3-235b-a22b", "google/gemini-2.5-flash"]
+    },
+    custom: {
+        label: "Custom",
+        baseUrl: "",
+        models: ["gpt-4o-mini", "meta-llama/llama-4-scout-17b-16e-instruct"]
+    }
+};
 
-const PROVIDERS = ["groq", "gemini", "openrouter"];
-
-const ROUTE_CARDS = [
-    { id: "pill", keys: { P: "PILL_PROVIDER", M: "PILL_MODEL", F: "PILL_FALLBACK_PROVIDER" } },
-    { id: "workspace", keys: { P: "WORKSPACE_PROVIDER", M: "WORKSPACE_MODEL", F: "WORKSPACE_FALLBACK_PROVIDER" } },
-    { id: "vision", keys: { P: "VISION_PROVIDER", M: "VISION_MODEL" } }
-];
+const SURFACES = ["hud", "workspace", "vision"];
+const SURFACE_LABELS = { hud: "HUD / Island Pill", workspace: "Workspace", vision: "Vision" };
 
 let STATE = null;
 let toastTimer = null;
@@ -122,126 +138,158 @@ function wireModelCard(selId, inId, btnId, key) {
 }
 
 /* ==========================================================================
-   SECRETS (masked; raw values never leave the backend)
+   SURFACE API PROFILES (masked cards; raw keys never leave the backend)
    ========================================================================== */
 
-function renderSecret(key) {
-    const short = SECRET_IDS[key];
-    const st = (STATE.secrets || {})[key] || { is_set: false, hint: null };
-    const badge = $("badge-" + short);
-    const hint = $("hint-" + short);
-    const input = $("in-" + short);
-    badge.textContent = st.is_set ? "Configured" : "Missing";
-    badge.className = "badge " + (st.is_set ? "ok" : "warn");
-    hint.textContent = st.is_set ? (st.hint || "set") : "";
-    input.value = "";
-}
-
-function wireSecret(key) {
-    const short = SECRET_IDS[key];
-    $("btn-" + short + "-update").addEventListener("click", async () => {
-        const value = $("in-" + short).value.trim();
-        if (!value) { toast("Paste a key first.", true); return; }
-        try {
-            const rep = await api("/api/control/settings", { [key]: value });
-            toast(`${key} updated — live clients hot-reloaded.`);
-            refreshFromServer(rep);
-        } catch (e) { toast(String(e.message || e), true); }
-    });
-    $("btn-" + short + "-clear").addEventListener("click", async () => {
-        try {
-            const rep = await api("/api/control/settings", { [key]: "" });
-            toast(`${key} cleared.`);
-            refreshFromServer(rep);
-        } catch (e) { toast(String(e.message || e), true); }
-    });
-}
-
-/* ==========================================================================
-   SURFACE ROUTING MATRIX
-   ========================================================================== */
-
-function renderRouting() {
-    const rt = STATE.settings.routing || {};
-    const providers = rt.providers || PROVIDERS;
-    ROUTE_CARDS.forEach((card) => {
-        const pSel = $("sel-" + card.id + "-provider");
-        const mSel = $("sel-" + card.id + "-model");
-        pSel.innerHTML = providers.map((p) => `<option value="${p}">${p}</option>`).join("");
-        pSel.value = rt[card.keys.P] || "groq";
-        fillModelSelect(mSel, card.keys.M, rt[card.keys.M] || "");
-        const fSel = $("sel-" + card.id + "-fallback");
-        if (fSel) {
-            fSel.innerHTML = providers.map((p) => `<option value="${p}">${p}</option>`).join("");
-            fSel.value = rt[card.keys.F] || "gemini";
-        }
-    });
-}
-
-function wireRouting() {
-    ROUTE_CARDS.forEach((card) => {
-        $("btn-" + card.id + "-route").addEventListener("click", async () => {
-            const payload = {
-                [card.keys.P]: $("sel-" + card.id + "-provider").value,
-                [card.keys.M]: $("sel-" + card.id + "-model").value
-            };
-            const fSel = $("sel-" + card.id + "-fallback");
-            if (fSel) payload[card.keys.F] = fSel.value;
-            try {
-                const rep = await api("/api/control/settings", payload);
-                toast("Routing applied — live surfaces updated.");
-                refreshFromServer(rep);
-            } catch (e) { toast(String(e.message || e), true); }
-        });
-    });
-}
-
-/* ==========================================================================
-   MULTI-KEY VAULT (masked chips; raw values never leave the backend)
-   ========================================================================== */
-
-function vaultGroupHTML(provider, chips) {
-    const rows = (chips || []).map((c) => {
-        const primary = c.index === 0
-            ? '<span class="chip chip-primary">primary</span>'
-            : `<button class="chip-btn" data-act="promote" data-provider="${provider}" data-index="${c.index}" title="Promote to primary">Promote</button>`;
-        return `<div class="chip-row">` +
-            `<span class="chip">#${c.index}</span>` +
-            `<span class="chip chip-hint">${c.hint}</span>` + primary +
-            `<button class="chip-btn danger" data-act="remove" data-provider="${provider}" data-index="${c.index}" title="Remove key">Remove</button>` +
-            `</div>`;
-    }).join("");
-    return `<div class="vault-group">` +
-        `<div class="row-label">${provider.toUpperCase()}</div>` +
-        (rows || '<div class="hint">No keys configured.</div>') +
-        `<div class="row row-input">` +
-        `<input type="password" id="in-vault-${provider}" placeholder="paste ${provider} key…" autocomplete="off" spellcheck="false" />` +
-        `<button class="primary" data-act="add" data-provider="${provider}">Add Key</button>` +
+function profileCardHTML(entry, index) {
+    const rank = index === 0
+        ? '<span class="api-rank primary">#1 Primary</span>'
+        : `<span class="api-rank">#${index + 1} Fallback</span>`;
+    const enabled = entry.enabled !== false;
+    return `<div class="api-card${enabled ? "" : " disabled"}" data-id="${entry.id}" data-surface="${entry.surface}">` +
+        `<div class="api-top">${rank}` +
+        `<span class="pill provider-${entry.provider}">${entry.provider}</span>` +
+        `<span class="api-model" title="model">${entry.model || "default"}</span>` +
+        `</div>` +
+        `<div class="api-mid">` +
+        `<span class="api-label">${entry.label || "API"}</span>` +
+        `<span class="api-key">${entry.key_hint || "—"}</span>` +
+        `</div>` +
+        `<div class="api-actions">` +
+        `<button data-act="test" title="Send a 1-token ping">Test</button>` +
+        (index === 0 ? "" : `<button data-act="promote" title="Move to #1 Primary">Set Primary</button>`) +
+        `<button data-act="toggle" class="${enabled ? "on" : ""}" title="${enabled ? "Disable" : "Enable"}">${enabled ? "Enabled" : "Disabled"}</button>` +
+        `<button class="danger" data-act="remove" title="Delete this API">Delete</button>` +
         `</div></div>`;
 }
 
-function renderVault() {
-    const pools = STATE.key_pools || {};
-    $("vault-groups").innerHTML = PROVIDERS.map((p) => vaultGroupHTML(p, pools[p])).join("");
-    $("vault-groups").querySelectorAll("button[data-act]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-            const act = btn.dataset.act, provider = btn.dataset.provider;
-            const body = { action: act, provider };
-            if (act === "add") {
-                body.api_key = ($("in-vault-" + provider).value || "").trim();
-                if (!body.api_key) { toast("Paste a key first.", true); return; }
-            } else {
-                body.index = parseInt(btn.dataset.index, 10);
+function renderProfiles() {
+    const profiles = STATE.api_profiles || {};
+    SURFACES.forEach((surface) => {
+        const list = $("list-" + surface);
+        if (!list) return;
+        const entries = profiles[surface] || [];
+        list.innerHTML = entries.length
+            ? entries.map((e, i) => profileCardHTML(e, i)).join("")
+            : `<div class="api-empty">No ${SURFACE_LABELS[surface]} APIs yet — click <strong>+ Add</strong> to configure one.</div>`;
+    });
+}
+
+async function profileAction(body) {
+    const r = await api("/api/control/api_profiles", body);
+    if (r.ok === false) throw new Error(r.error || "API profile operation failed.");
+    return r;
+}
+
+function wireProfileLists() {
+    SURFACES.forEach((surface) => {
+        const list = $("list-" + surface);
+        if (!list) return;
+        list.addEventListener("click", async (ev) => {
+            const btn = ev.target.closest("button[data-act]");
+            if (!btn) return;
+            const card = btn.closest(".api-card");
+            const id = card.dataset.id;
+            const act = btn.dataset.act;
+            if (act === "test") {
+                const original = btn.textContent;
+                btn.textContent = "Testing…";
+                btn.disabled = true;
+                try {
+                    const r = await profileAction({ action: "test", id });
+                    toast(r.ok ? `Ping OK — ${r.latency_ms}ms.` : `Test failed: ${r.error}`, !r.ok);
+                } catch (e) { toast(String(e.message || e), true); }
+                btn.textContent = original;
+                btn.disabled = false;
+                return;
             }
             try {
-                const r = await api("/api/control/keys", body);
-                toast(r.ok === false ? "Vault op failed." :
-                    (act === "add" ? "Key added — clients hot-reloaded."
-                        : act === "remove" ? "Key removed."
-                            : "Key promoted to primary."));
-                refreshFromServer();
+                await profileAction({ action: act, id });
+                toast(act === "promote" ? "Promoted to #1 Primary."
+                    : act === "toggle" ? "API toggled."
+                        : act === "remove" ? "API removed."
+                            : "API updated.");
+                await refreshFromServer();
             } catch (e) { toast(String(e.message || e), true); }
         });
+    });
+}
+
+/* ==========================================================================
+   ADD API MODAL
+   ========================================================================== */
+
+function fillPresetChips(provider) {
+    const preset = PROVIDER_PRESETS[provider] || PROVIDER_PRESETS.groq;
+    const chips = $("f-model-chips");
+    chips.innerHTML = preset.models.map((m) =>
+        `<button type="button" class="preset-chip" data-model="${m}">${m}</button>`).join("");
+    chips.querySelectorAll(".preset-chip").forEach((chip) => {
+        chip.addEventListener("click", () => {
+            $("f-model").value = chip.dataset.model;
+            chips.querySelectorAll(".preset-chip").forEach((c) => c.classList.remove("active"));
+            chip.classList.add("active");
+        });
+    });
+    const base = $("f-base-url");
+    if (!base.value.trim()) base.placeholder = preset.baseUrl || "https://...";
+}
+
+function openApiModal(surface) {
+    $("f-surface").value = SURFACES.includes(surface) ? surface : "hud";
+    $("f-label").value = "";
+    $("f-provider").value = "groq";
+    $("f-base-url").value = "";
+    $("f-key").value = "";
+    $("f-model").value = PROVIDER_PRESETS.groq.models[0];
+    fillPresetChips("groq");
+    $("api-modal").classList.add("open");
+    $("api-modal").setAttribute("aria-hidden", "false");
+    $("f-label").focus();
+}
+
+function closeApiModal() {
+    $("api-modal").classList.remove("open");
+    $("api-modal").setAttribute("aria-hidden", "true");
+}
+
+function wireApiModal() {
+    document.querySelectorAll(".add-api-btn").forEach((btn) => {
+        btn.addEventListener("click", () => openApiModal(btn.dataset.surface));
+    });
+    $("api-modal-close").addEventListener("click", closeApiModal);
+    $("api-modal-cancel").addEventListener("click", closeApiModal);
+    $("api-modal").addEventListener("click", (ev) => {
+        if (ev.target === $("api-modal")) closeApiModal();
+    });
+    document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && $("api-modal").classList.contains("open")) closeApiModal();
+    });
+    $("f-provider").addEventListener("change", () => {
+        const provider = $("f-provider").value;
+        const preset = PROVIDER_PRESETS[provider];
+        $("f-model").value = preset.models[0];
+        $("f-base-url").value = "";
+        $("f-base-url").placeholder = preset.baseUrl || "https://...";
+        fillPresetChips(provider);
+    });
+    $("api-modal-save").addEventListener("click", async () => {
+        const body = {
+            action: "add",
+            surface: $("f-surface").value,
+            provider: $("f-provider").value,
+            label: $("f-label").value.trim(),
+            base_url: $("f-base-url").value.trim(),
+            model: $("f-model").value.trim(),
+            api_key: $("f-key").value.trim()
+        };
+        if (!body.api_key) { toast("Paste an API key first.", true); return; }
+        try {
+            await profileAction(body);
+            toast("API added — live clients hot-reloaded.");
+            closeApiModal();
+            await refreshFromServer();
+        } catch (e) { toast(String(e.message || e), true); }
     });
 }
 
@@ -251,16 +299,15 @@ function renderVault() {
 
 function renderVoice() {
     const v = STATE.settings.voice;
-    const sel = $("sel-voice");
-    sel.innerHTML = (v.presets || []).map((p) => `<option value="${p}">${p}</option>`).join("");
+    const sel = $("tts-voice");
     const current = v.TTS_VOICE || "";
     if (current && ![...sel.options].some((o) => o.value === current)) {
-        sel.add(new Option(current, current));
+        sel.add(new Option(`${current} — custom`, current));
     }
     if (![...sel.options].some((o) => o.value === "__custom__")) {
         sel.add(new Option("Custom…", "__custom__"));
     }
-    sel.value = current;
+    sel.value = current || "en-GB-RyanNeural";
     $("in-voice").style.display = sel.value === "__custom__" ? "" : "none";
 
     $("sl-rate").value = parseInt(v.TTS_RATE, 10) || 0;
@@ -276,7 +323,7 @@ function renderVoice() {
 }
 
 function wireVoice() {
-    const sel = $("sel-voice");
+    const sel = $("tts-voice");
     sel.addEventListener("change", () => {
         $("in-voice").style.display = sel.value === "__custom__" ? "" : "none";
     });
@@ -303,7 +350,7 @@ function wireVoice() {
 }
 
 async function applyVoice() {
-    const sel = $("sel-voice");
+    const sel = $("tts-voice");
     const voice = sel.value === "__custom__" ? $("in-voice").value.trim() : sel.value;
     const rate = +$("sl-rate").value, pitch = +$("sl-pitch").value;
     if (!voice) { toast("Enter a custom voice name first.", true); return; }
@@ -414,11 +461,8 @@ function wireFleet() {
    STATE REFRESH
    ========================================================================== */
 
-function renderAll() {
-    renderSecret("GROQ_API_KEY");
-    renderSecret("GEMINI_API_KEY");
-    renderVault();
-    renderRouting();
+function applyStateToUI() {
+    renderProfiles();
 
     const pm = STATE.settings.persona_models;
     const map = {
@@ -440,7 +484,7 @@ function renderAll() {
 async function refreshFromServer() {
     try {
         STATE = await api("/api/control/state");
-        renderAll();
+        applyStateToUI();
     } catch (e) {
         toast("State refresh failed: " + (e.message || e), true);
     }
@@ -451,9 +495,8 @@ async function refreshFromServer() {
    ========================================================================== */
 
 (async function boot() {
-    wireSecret("GROQ_API_KEY");
-    wireSecret("GEMINI_API_KEY");
-    wireRouting();
+    wireProfileLists();
+    wireApiModal();
     wireModelCard("sel-groq-model", "in-groq-model", "btn-groq-model", "GROQ_MODEL");
     wireModelCard("sel-gemini-model", "in-gemini-model", "btn-gemini-model", "GEMINI_MODEL");
     wireModelCard("sel-stt-model", "in-stt-model", "btn-stt-model", "STT_MODEL");

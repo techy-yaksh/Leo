@@ -63,14 +63,14 @@ _PROVIDER_BASE_URLS: dict[str, str | None] = {
 _client_cache: dict[tuple[str, str], Groq] = {}
 
 
-def _client_for(provider: str, key: str) -> Groq | None:
-    """Cached OpenAI-compatible client per (provider, key). Never logs keys."""
-    cache_key = (provider, key)
+def _client_for(provider: str, key: str, base_url: str | None = None) -> Groq | None:
+    """Cached OpenAI-compatible client per (provider, base_url, key). Never logs keys."""
+    cache_key = (provider, base_url or "", key)
     client = _client_cache.get(cache_key)
     if client is not None:
         return client
     try:
-        client = Groq(api_key=key, base_url=_PROVIDER_BASE_URLS.get(provider))
+        client = Groq(api_key=key, base_url=base_url or _PROVIDER_BASE_URLS.get(provider))
     except Exception as e:
         print(f"[Provider Client Error] {provider}: {e}")
         return None
@@ -158,15 +158,74 @@ def _gemini_completion(messages: list[dict], stream: bool, max_tokens: int | Non
 _gemini_key: list[str] = [""]  # set per rotation attempt (module-level mutable)
 
 
+def _profile_base_url(entry: dict) -> str | None:
+    base = (entry.get("base_url") or "").strip()
+    if base:
+        return base
+    if entry.get("provider") == "openrouter":
+        return config.OPENROUTER_BASE_URL
+    return None
+
+
+def _run_profile(entry: dict, messages: list[dict], stream: bool,
+                 tools: list | None, max_tokens: int | None):
+    """Execute one API profile entry (raw key lives only in the profile store)."""
+    provider = entry.get("provider")
+    key = entry.get("api_key") or ""
+    model = entry.get("model") or _default_model(provider)
+
+    if provider == "gemini":
+        _gemini_key[0] = key
+        return _gemini_completion(messages, stream, max_tokens, model)
+
+    client = _client_for(provider, key, _profile_base_url(entry))
+    if client is None:
+        raise RuntimeError(f"{provider} client unavailable")
+    kwargs: dict[str, Any] = {"model": model, "messages": messages, "stream": stream}
+    if max_tokens:
+        kwargs["max_tokens"] = max_tokens
+    if tools and provider in ("groq", "openrouter", "custom"):
+        kwargs["tools"] = tools
+        kwargs["tool_choice"] = "auto"
+    return client.chat.completions.create(**kwargs)
+
+
+def _profile_chain(surface: str) -> list[dict]:
+    """Priority chain: surface profiles first, hud entries as workspace fallback."""
+    surface = (surface or "pill").strip().lower()
+    key = "hud" if surface in ("pill", "hud") else "workspace"
+    chain = settings_service.get_enabled_profiles(key)
+    if key == "workspace":
+        seen = {e.get("id") for e in chain}
+        chain += [e for e in settings_service.get_enabled_profiles("hud") if e.get("id") not in seen]
+    return chain
+
+
 def call_with_rotation(surface: str, messages: list[dict], stream: bool = False,
                        tools: list | None = None, max_tokens: int | None = None):
-    """Surface-aware provider execution with key rotation and provider fallback.
+    """Surface-aware execution.
 
-    Rotates through the primary provider's key pool on HTTP 429/401/403, then
-    fails over to the configured fallback provider. Returns
-    (response_or_stream, provider_used). Raises RuntimeError when every
-    provider/key is exhausted. Never logs or returns raw key material.
+    Iterates enabled surface API profiles in priority order (#1 -> #2 -> ...),
+    rotating to the next entry on HTTP 429/401/403 (and any failure). Workspace
+    falls back to enabled hud entries when all workspace entries fail. If no
+    profiles are configured at all, falls back to the legacy .env key pools.
+    Returns (response_or_stream, provider_used). Never logs raw key material.
     """
+    chain = _profile_chain(surface)
+    if chain:
+        last_err: Exception | None = None
+        for entry in chain:
+            try:
+                return _run_profile(entry, messages, stream, tools, max_tokens), entry.get("provider")
+            except Exception as e:
+                last_err = e
+                status = _status_of(e)
+                print(f"[Profile Rotation] {entry.get('surface')} profile "
+                      f"'{entry.get('label') or entry.get('id')}' failed (HTTP {status}).")
+                continue  # rotate to the next profile in priority order
+        raise RuntimeError(f"All API profiles failed for surface '{surface}': {last_err}")
+
+    # ---- Legacy fallback: no profiles configured (pure .env key pools) ----
     primary, primary_model, fallback = _surface_routing(surface)
     chain: list[str] = []
     for p in (primary, fallback):

@@ -167,13 +167,14 @@ def _vision_via_gemini(key: str, model: str, framed_prompt: str, b64_data: str) 
 
 
 def _vision_via_openai_compat(provider: str, key: str, model: str,
-                              framed_prompt: str, b64_data: str) -> str:
-    """Vision via an OpenAI-compatible endpoint (groq / openrouter pools)."""
+                              framed_prompt: str, b64_data: str,
+                              base_url: str | None = None) -> str:
+    """Vision via an OpenAI-compatible endpoint (groq / openrouter / custom)."""
     from services.agent_service import _client_for
     base = {"groq": "meta-llama/llama-4-scout-17b-16e-instruct",
             "openrouter": "google/gemini-2.5-flash"}.get(provider, model)
-    model_id = model if provider == "openrouter" else base
-    client = _client_for(provider, key)
+    model_id = model if provider in ("openrouter", "custom") else base
+    client = _client_for(provider, key, base_url)
     if client is None:
         raise RuntimeError(f"{provider} client unavailable")
     chat_completion = client.chat.completions.create(
@@ -193,18 +194,47 @@ def _vision_via_openai_compat(provider: str, key: str, model: str,
 
 
 def _analyze_with_routing(framed_prompt: str, b64_data: str) -> str:
-    """Route the vision call through VISION_PROVIDER + VISION_MODEL, rotating
-    keys on 429/401/403, then falling back through the remaining providers."""
+    """Route vision through enabled vision profiles first, then multimodal-
+    capable workspace/hud entries, then the legacy provider chain."""
     from services import settings_service
     from services.agent_service import _is_rate_or_auth
 
-    chain: list[str] = []
-    for p in (config.VISION_PROVIDER, "gemini", "openrouter", "groq"):
-        if p and p not in chain:
-            chain.append(p)
+    chain = settings_service.get_enabled_profiles("vision")
+    seen = {e.get("id") for e in chain}
+    for surface in ("workspace", "hud"):
+        for entry in settings_service.get_enabled_profiles(surface):
+            if entry.get("id") not in seen:
+                seen.add(entry.get("id"))
+                chain.append(entry)
 
     last_err: Exception | None = None
-    for provider in chain:
+    if chain:
+        for entry in chain:
+            provider = entry.get("provider")
+            key = entry.get("api_key") or ""
+            model = entry.get("model") or ""
+            try:
+                if provider == "gemini":
+                    return _vision_via_gemini(key, model or config.GEMINI_MODEL,
+                                              framed_prompt, b64_data)
+                return _vision_via_openai_compat(provider, key, model, framed_prompt,
+                                                 b64_data, entry.get("base_url") or None)
+            except Exception as e:
+                last_err = e
+                print(f"[Vision Rotation] {entry.get('surface')} profile "
+                      f"'{entry.get('label') or entry.get('id')}' failed: {e}")
+                if _is_rate_or_auth(e):
+                    continue
+                continue
+        raise RuntimeError(f"All vision API profiles failed: {last_err}")
+
+    # Legacy fallback: no profiles configured.
+    providers: list[str] = []
+    for p in (config.VISION_PROVIDER, "gemini", "openrouter", "groq"):
+        if p and p not in providers:
+            providers.append(p)
+
+    for provider in providers:
         model = config.VISION_MODEL if provider == config.VISION_PROVIDER else (
             config.GEMINI_MODEL if provider == "gemini" else ""
         )
