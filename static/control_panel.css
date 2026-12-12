@@ -346,6 +346,27 @@ select option { background: #0f1218; color: var(--text-primary); }
 .badge.ok { color: var(--success); border-color: rgba(61, 214, 140, 0.35); background: rgba(61, 214, 140, 0.08); }
 .badge.warn { color: var(--warn); border-color: rgba(224, 164, 78, 0.35); background: rgba(224, 164, 78, 0.08); }
 
+/* ---- Multi-key vault ---- */
+.vault-group { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.vault-group:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: none; }
+.vault-group .row-label { width: auto; margin-bottom: 8px; font-size: 11px; letter-spacing: 0.08em; color: var(--text-muted); }
+.chip-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.chip {
+    display: inline-flex; align-items: center;
+    padding: 2px 9px; font-size: 10.5px; font-weight: 600;
+    border: 1px solid var(--border); border-radius: 999px;
+    color: var(--text-muted); white-space: nowrap;
+}
+.chip-primary { color: var(--accent); border-color: rgba(88, 153, 255, 0.4); background: rgba(88, 153, 255, 0.1); }
+.chip-hint { font-family: var(--font-mono, monospace); color: var(--text-primary); }
+.chip-btn {
+    padding: 2px 9px; font: inherit; font-size: 10.5px; font-weight: 600;
+    color: var(--text-muted); background: transparent;
+    border: 1px solid var(--border); border-radius: 999px; cursor: pointer;
+}
+.chip-btn:hover { color: var(--text-primary); border-color: var(--text-muted); }
+.chip-btn.danger:hover { color: var(--danger, #e05c5c); border-color: rgba(224, 92, 92, 0.5); }
+
 button {
     padding: 7px 14px;
     font: inherit;

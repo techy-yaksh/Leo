@@ -20,7 +20,23 @@ os.environ["WEBVIEW2_DEFAULT_BACKGROUND_COLOR"] = "00000000"
 # ==============================================================================
 # AI & GROQ CONFIGURATION
 # ==============================================================================
+def _key_list(pool_env: str, legacy_key: str = "") -> list[str]:
+    """Multi-key pool: comma-separated values from <pool_env>, with the legacy
+    single key (when still set) promoted to primary for backward compatibility.
+    Duplicates are dropped while preserving order."""
+    keys: list[str] = []
+    for part in os.getenv(pool_env, "").split(","):
+        k = part.strip()
+        if k and k not in keys:
+            keys.append(k)
+    legacy = (legacy_key or "").strip()
+    if legacy and legacy not in keys:
+        keys.insert(0, legacy)
+    return keys
+
+
 GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_API_KEYS: list[str] = _key_list("GROQ_API_KEYS", GROQ_API_KEY)
 GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_MAX_TOKENS: int = int(os.getenv("GROQ_MAX_TOKENS", "2048"))
 # Expanded (1280x800 HUD) responses get a larger completion budget so
@@ -32,10 +48,42 @@ MAX_CONVERSATION_HISTORY: int = int(os.getenv("MAX_CONVERSATION_HISTORY", "10"))
 # GEMINI MULTIMODAL VISION CONFIGURATION
 # ==============================================================================
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_API_KEYS: list[str] = _key_list("GEMINI_API_KEYS", GEMINI_API_KEY)
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
 # Mothership operations flag: screen-vision pipeline master switch (editable
 # at runtime from the Control Panel; gates direct vision triggers only).
 VISION_ENABLED: bool = os.getenv("VISION_ENABLED", "True").lower() in ("true", "1", "yes")
+
+# ==============================================================================
+# OPENROUTER CONFIGURATION (multi-key pool; heavy/long Workspace tasks)
+# ==============================================================================
+OPENROUTER_API_KEYS: list[str] = _key_list("OPENROUTER_API_KEYS", "")
+OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+
+# ==============================================================================
+# SURFACE ROUTING (Island Pill vs Workspace vs Vision)
+# ==============================================================================
+_PROVIDER_NAMES = ("groq", "gemini", "openrouter")
+
+
+def _provider_env(name: str, default: str) -> str:
+    value = os.getenv(name, default).strip().lower()
+    return value if value in _PROVIDER_NAMES else default
+
+
+# Island Pill (Voice & Quick HUD): fast, short answers.
+PILL_PROVIDER: str = _provider_env("PILL_PROVIDER", "groq")
+PILL_MODEL: str = os.getenv("PILL_MODEL", "openai/gpt-oss-120b").strip()
+PILL_FALLBACK_PROVIDER: str = _provider_env("PILL_FALLBACK_PROVIDER", "gemini")
+
+# Full-Screen Workspace (Heavy Tasks & Long Responses).
+WORKSPACE_PROVIDER: str = _provider_env("WORKSPACE_PROVIDER", "openrouter")
+WORKSPACE_MODEL: str = os.getenv("WORKSPACE_MODEL", "openrouter/free").strip()
+WORKSPACE_FALLBACK_PROVIDER: str = _provider_env("WORKSPACE_FALLBACK_PROVIDER", "gemini")
+
+# Screen Capture / Vision.
+VISION_PROVIDER: str = _provider_env("VISION_PROVIDER", "gemini")
+VISION_MODEL: str = os.getenv("VISION_MODEL", "gemini-3.8-flash").strip()
 
 # ==============================================================================
 # SPOTIFY API CONFIGURATION

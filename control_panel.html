@@ -122,6 +122,41 @@
                             <button class="primary" id="btn-stt-model">Apply</button>
                         </div>
                     </div>
+                    <div class="card">
+                        <h3>Surface Routing</h3>
+                        <div class="row">
+                            <span class="row-label">Island Pill</span>
+                            <select id="sel-pill-provider"></select>
+                            <select id="sel-pill-model"></select>
+                            <button class="primary" id="btn-pill-route">Apply</button>
+                        </div>
+                        <div class="row">
+                            <span class="row-label">Pill fallback</span>
+                            <select id="sel-pill-fallback"></select>
+                        </div>
+                        <div class="row">
+                            <span class="row-label">Workspace</span>
+                            <select id="sel-workspace-provider"></select>
+                            <select id="sel-workspace-model"></select>
+                            <button class="primary" id="btn-workspace-route">Apply</button>
+                        </div>
+                        <div class="row">
+                            <span class="row-label">Workspace fallback</span>
+                            <select id="sel-workspace-fallback"></select>
+                        </div>
+                        <div class="row">
+                            <span class="row-label">Vision</span>
+                            <select id="sel-vision-provider"></select>
+                            <select id="sel-vision-model"></select>
+                            <button class="primary" id="btn-vision-route">Apply</button>
+                        </div>
+                        <div class="hint">Pill handles quick commands; Workspace routes to its own provider for heavy tasks. On 429/401/403 keys rotate, then traffic fails over to the fallback provider.</div>
+                    </div>
+                    <div class="card">
+                        <h3>Key Vault &mdash; multi-key rotation</h3>
+                        <div id="vault-groups"></div>
+                        <div class="hint">The first chip is the PRIMARY key. Promote promotes a key to primary; Remove drops it. Keys persist to .env and hot-reload live clients.</div>
+                    </div>
                 </div>
             </section>
 

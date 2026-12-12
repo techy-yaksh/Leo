@@ -36,9 +36,12 @@ class FakeSpeechSession:
         self.is_finished = True
 
 
-def fake_stream(user_input, is_expanded=False):
+def fake_stream(user_input, is_expanded=False, surface="pill"):
+    fake_stream.surfaces.append(surface)
     yield {"type": "token", "data": "Hello "}
     yield {"type": "token", "data": "world."}
+
+fake_stream.surfaces = []
 
 
 class ChatStoreTests(unittest.TestCase):
@@ -140,7 +143,7 @@ class WorkspaceApiTests(unittest.TestCase):
         self.assertEqual(css.status_code, 200)
         css_body = css.get_data(as_text=True)
         self.assertIn("--bg-canvas", css_body)
-        self.assertIn("#13161c", css_body)
+        self.assertIn("--accent", css_body)
 
         js = self.client.get("/static/workspace.js")
         self.assertEqual(js.status_code, 200)
@@ -289,6 +292,7 @@ class WorkspaceApiTests(unittest.TestCase):
 
     def test_15_workspace_stream_does_not_touch_hud_state(self):
         FakeSpeechSession.instances = []
+        fake_stream.surfaces = []
         session = chat_store.create_session()
         with mock.patch.object(server_service, "process_agent_command_stream", side_effect=fake_stream), \
              mock.patch.object(server_service, "SpeechSession", FakeSpeechSession), \
@@ -303,6 +307,8 @@ class WorkspaceApiTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         trans_mock.assert_not_called()
         dialog_mock.assert_not_called()
+        # Workspace turns route through the workspace surface (own provider).
+        self.assertEqual(fake_stream.surfaces, ["workspace"])
         # Chat history still recorded for the workspace thread.
         self.assertEqual(len(chat_store.get_messages(session["id"])), 2)
 

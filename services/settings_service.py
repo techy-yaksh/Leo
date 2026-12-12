@@ -43,6 +43,25 @@ ENV_PATH: Path = Path(config.ENV_PATH)
 
 SECRET_KEYS: tuple[str, ...] = ("GROQ_API_KEY", "GEMINI_API_KEY")
 
+# Multi-provider key pools: .env stores comma-separated key lists per provider.
+# The legacy single GROQ_API_KEY / GEMINI_API_KEY remain supported (they are
+# promoted to primary automatically when their pool env is absent).
+PROVIDERS: tuple[str, ...] = ("groq", "gemini", "openrouter")
+PROVIDER_POOL_ENVS: dict[str, str] = {
+    "groq": "GROQ_API_KEYS",
+    "gemini": "GEMINI_API_KEYS",
+    "openrouter": "OPENROUTER_API_KEYS",
+}
+PROVIDER_CONFIG_ATTRS: dict[str, str] = {
+    "groq": "GROQ_API_KEYS",
+    "gemini": "GEMINI_API_KEYS",
+    "openrouter": "OPENROUTER_API_KEYS",
+}
+PROVIDER_LEGACY_KEYS: dict[str, str] = {
+    "groq": "GROQ_API_KEY",
+    "gemini": "GEMINI_API_KEY",
+}
+
 VOICE_PRESETS: tuple[str, ...] = (
     "en-GB-RyanNeural",
     "en-GB-ThomasNeural",
@@ -66,6 +85,32 @@ STR_KEYS: tuple[str, ...] = (
     "GROQ_MODEL",
     "GEMINI_MODEL",
     "STT_MODEL",
+    # Surface routing (Island Pill vs Workspace vs Vision)
+    "PILL_PROVIDER",
+    "PILL_MODEL",
+    "PILL_FALLBACK_PROVIDER",
+    "WORKSPACE_PROVIDER",
+    "WORKSPACE_MODEL",
+    "WORKSPACE_FALLBACK_PROVIDER",
+    "VISION_PROVIDER",
+    "VISION_MODEL",
+)
+
+PROVIDER_SETTING_KEYS: tuple[str, ...] = (
+    "PILL_PROVIDER",
+    "PILL_FALLBACK_PROVIDER",
+    "WORKSPACE_PROVIDER",
+    "WORKSPACE_FALLBACK_PROVIDER",
+    "VISION_PROVIDER",
+)
+
+MODEL_SETTING_KEYS: tuple[str, ...] = (
+    "GROQ_MODEL",
+    "GEMINI_MODEL",
+    "STT_MODEL",
+    "PILL_MODEL",
+    "WORKSPACE_MODEL",
+    "VISION_MODEL",
 )
 
 EDITABLE_KEYS: tuple[str, ...] = SECRET_KEYS + STR_KEYS + BOOL_KEYS
@@ -117,6 +162,124 @@ def get_secret_status() -> dict:
 
 
 # ==============================================================================
+# MULTI-KEY VAULT (per-provider pools with rotation support)
+# ==============================================================================
+
+def get_key_pool(provider: str) -> list[str]:
+    """Raw key pool for a provider (in-memory module use only; never returned
+    over HTTP). Order matters: index 0 is the primary key.
+
+    Reads os.environ directly: the config attributes for pool envs are lists
+    (str() of them would corrupt parsing). Each comma segment is stripped of
+    list-repr artifacts ([, ], ', ") for robustness.
+    """
+    env_name = PROVIDER_POOL_ENVS.get(provider)
+    if not env_name:
+        return []
+    raw = os.environ.get(env_name, "") or ""
+    keys: list[str] = []
+    for part in raw.split(","):
+        k = part.strip().strip("[]'\"").strip()
+        if k and k not in keys:
+            keys.append(k)
+    legacy_name = PROVIDER_LEGACY_KEYS.get(provider)
+    if legacy_name:
+        legacy = _env_value(legacy_name).strip()
+        if legacy and legacy not in keys:
+            keys.insert(0, legacy)
+    return keys
+
+
+def get_key_status() -> dict:
+    """Masked chip list per provider: [{"index": 0, "hint": "gsk_••••abcd"}]."""
+    return {
+        provider: [
+            {"index": i, "hint": mask_secret(key)}
+            for i, key in enumerate(get_key_pool(provider))
+        ]
+        for provider in PROVIDERS
+    }
+
+
+def _save_key_pool(provider: str, keys: list[str]) -> None:
+    """Persist the pool to .env and push live values into config + environ."""
+    with _lock:
+        dotenv.set_key(str(ENV_PATH), PROVIDER_POOL_ENVS[provider], ",".join(keys), quote_mode="always")
+        dotenv.load_dotenv(dotenv_path=ENV_PATH, override=True)
+        joined = ",".join(keys)
+        os.environ[PROVIDER_POOL_ENVS[provider]] = joined
+        setattr(config, PROVIDER_CONFIG_ATTRS[provider], list(keys))
+        # Keep the legacy single-key attributes in lockstep (index 0 = primary)
+        # so services that still read them keep working.
+        legacy_name = PROVIDER_LEGACY_KEYS.get(provider)
+        if legacy_name:
+            primary = keys[0] if keys else ""
+            os.environ[legacy_name] = primary
+            setattr(config, legacy_name, primary)
+
+
+def key_pool_action(action: str, provider: str, api_key: Optional[str] = None,
+                    index: Optional[int] = None) -> dict:
+    """Vault operations: add / remove / reorder (promote to primary).
+
+    Returns masked chips only. Hot-reloads live service clients on change and
+    broadcasts settings_updated (key NAMES only, never values).
+    """
+    provider = (provider or "").strip().lower()
+    if provider not in PROVIDERS:
+        return {"ok": False, "error": f"unknown provider: {provider!r}"}
+
+    with _lock:
+        keys = get_key_pool(provider)
+        if action == "add":
+            key = (api_key or "").strip()
+            if not key or not _SECRET_RE.match(key):
+                return {"ok": False, "error": "api_key: invalid key format (no whitespace allowed)."}
+            if key in keys:
+                return {"ok": False, "error": "key already in pool."}
+            keys.append(key)
+        elif action == "remove":
+            if index is None or not (0 <= index < len(keys)):
+                return {"ok": False, "error": f"index out of range (pool has {len(keys)} keys)."}
+            keys.pop(int(index))
+        elif action == "reorder":
+            if index is None or not (0 <= index < len(keys)):
+                return {"ok": False, "error": f"index out of range (pool has {len(keys)} keys)."}
+            keys.insert(0, keys.pop(int(index)))
+        else:
+            return {"ok": False, "error": f"unknown vault action: {action!r}"}
+
+        try:
+            _save_key_pool(provider, keys)
+        except Exception as e:
+            return {"ok": False, "error": f".env persistence failed: {e}"}
+
+        # Hot-reload live clients (agent/speech/vision) for this provider.
+        try:
+            from services import agent_service
+            from services import speech_service
+            from services import vision_service
+            agent_service.refresh_clients()
+            speech_service.refresh_clients()
+            vision_service.refresh_clients()
+            clients_reloaded = True
+        except Exception:
+            clients_reloaded = False
+
+    publish_hud_event("settings_updated", {
+        "applied": [PROVIDER_POOL_ENVS[provider]],
+        "clients_reloaded": clients_reloaded,
+        "cues_refreshed": False,
+        "needs_restart": [],
+    })
+    return {
+        "ok": True,
+        "provider": provider,
+        "keys": [{"index": i, "hint": mask_secret(k)} for i, k in enumerate(keys)],
+    }
+
+
+# ==============================================================================
 # SETTINGS READ
 # ==============================================================================
 
@@ -141,6 +304,17 @@ def get_settings() -> dict:
             "VISION_ENABLED": bool(getattr(config, "VISION_ENABLED", True)),
             "AUTO_SUMMARY_SPEECH": bool(getattr(config, "AUTO_SUMMARY_SPEECH", True)),
         },
+        "routing": {
+            "providers": list(PROVIDERS),
+            "PILL_PROVIDER": _env_value("PILL_PROVIDER") or "groq",
+            "PILL_MODEL": _env_value("PILL_MODEL") or "openai/gpt-oss-120b",
+            "PILL_FALLBACK_PROVIDER": _env_value("PILL_FALLBACK_PROVIDER") or "gemini",
+            "WORKSPACE_PROVIDER": _env_value("WORKSPACE_PROVIDER") or "openrouter",
+            "WORKSPACE_MODEL": _env_value("WORKSPACE_MODEL") or "openrouter/free",
+            "WORKSPACE_FALLBACK_PROVIDER": _env_value("WORKSPACE_FALLBACK_PROVIDER") or "gemini",
+            "VISION_PROVIDER": _env_value("VISION_PROVIDER") or "gemini",
+            "VISION_MODEL": _env_value("VISION_MODEL") or "gemini-3.8-flash",
+        },
         "limits": {
             "rate_min": RATE_MIN,
             "rate_max": RATE_MAX,
@@ -154,6 +328,7 @@ def get_state() -> dict:
     """Everything the Control Panel needs on load (no raw secrets)."""
     return {
         "secrets": get_secret_status(),
+        "key_pools": get_key_status(),
         "settings": get_settings(),
     }
 
@@ -216,7 +391,13 @@ def _validate_one(key: str, raw: Any) -> tuple[Optional[str], Optional[str]]:
             return mode, None
         return None, 'LEO_PERSONA_MODE: must be "butler" or "neutral".'
 
-    if key in ("GROQ_MODEL", "GEMINI_MODEL", "STT_MODEL"):
+    if key in PROVIDER_SETTING_KEYS:
+        value = text.lower()
+        if value in PROVIDERS:
+            return value, None
+        return None, f"{key}: provider must be one of {', '.join(PROVIDERS)}."
+
+    if key in MODEL_SETTING_KEYS:
         if _MODEL_RE.match(text):
             return text, None
         return None, f"{key}: invalid model name (allowed: letters, digits, . _ : / -)."
@@ -260,6 +441,32 @@ def _apply_config(updates: dict) -> None:
             setattr(config, key, value.lower() == "true")
         else:
             setattr(config, key, value)
+        # Legacy secret edits stay in lockstep with the key pool: setting a
+        # secret promotes it to pool primary; clearing it leaves the pool env
+        # (the vault is the source of truth there).
+        if key in PROVIDER_LEGACY_KEYS.values():
+            _sync_secret_to_pool(key, value)
+
+
+def _sync_secret_to_pool(key: str, value: str) -> None:
+    """Mirror a legacy GROQ_API_KEY / GEMINI_API_KEY edit into its provider
+    pool (promote to primary / dedupe). Persists to .env + os.environ."""
+    provider = next(p for p, legacy in PROVIDER_LEGACY_KEYS.items() if legacy == key)
+    if not value:
+        return
+    raw = os.environ.get(PROVIDER_POOL_ENVS[provider], "") or ""
+    keys: list[str] = []
+    for part in raw.split(","):
+        k = part.strip().strip("[]'\"").strip()
+        if k and k not in keys:
+            keys.append(k)
+    keys = [k for k in keys if k != value]
+    keys.insert(0, value)
+    joined = ",".join(keys)
+    dotenv.set_key(str(ENV_PATH), PROVIDER_POOL_ENVS[provider], joined, quote_mode="always")
+    dotenv.load_dotenv(dotenv_path=ENV_PATH, override=True)
+    os.environ[PROVIDER_POOL_ENVS[provider]] = joined
+    setattr(config, PROVIDER_CONFIG_ATTRS[provider], list(keys))
 
 
 def _hot_reload(updates: dict) -> dict:

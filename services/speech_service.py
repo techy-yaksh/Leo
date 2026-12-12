@@ -43,13 +43,17 @@ recognizer.dynamic_energy_threshold = config.SPEECH_DYNAMIC_ENERGY
 _recognizer_lock = threading.Lock()
 
 # STT engine: Groq Whisper primary (whisper-large-v3-turbo), Google web API
-# fallback. The client is created once at import; tests/overrides may set
-# speech_service._groq_stt_client = None to force the Google fallback path.
+# fallback. The client is created from the primary key of the Groq pool at
+# import; tests/overrides may set speech_service._groq_stt_client = None to
+# force the Google fallback path.
+from services import settings_service
+
 _groq_stt_client = None
-if getattr(config, "GROQ_API_KEY", ""):
+_groq_keys = settings_service.get_key_pool("groq")
+if _groq_keys:
     try:
         from groq import Groq
-        _groq_stt_client = Groq(api_key=config.GROQ_API_KEY)
+        _groq_stt_client = Groq(api_key=_groq_keys[0])
         print(f"[STT] Groq Whisper STT active (model: {config.STT_MODEL}).")
     except Exception as e:
         print(f"[STT] Groq client unavailable ({e}); Google web STT will be used.")
@@ -57,9 +61,10 @@ if getattr(config, "GROQ_API_KEY", ""):
 
 def refresh_clients() -> bool:
     """Mothership hot-reload: (re)build the Groq Whisper STT client from the
-    live config key without restarting Python. Returns True when active."""
+    primary key of the live pool without restarting Python."""
     global _groq_stt_client
-    key = (getattr(config, "GROQ_API_KEY", "") or os.environ.get("GROQ_API_KEY", "") or "").strip()
+    keys = settings_service.get_key_pool("groq")
+    key = keys[0] if keys else (getattr(config, "GROQ_API_KEY", "") or os.environ.get("GROQ_API_KEY", "") or "").strip()
     if not key or "your_" in key.lower():
         _groq_stt_client = None
         print("[STT] Groq Whisper STT disabled (no API key); Google web fallback active.")
@@ -78,6 +83,9 @@ def refresh_clients() -> bool:
 # any error we fall back to recognizer.recognize_google().
 STT_TIMEOUT_SECONDS = 8.0
 
+# Per-key cached STT clients used by pool rotation in _transcribe_with_groq.
+_stt_client_cache: dict[str, object] = {}
+
 # Whisper/Google occasionally transcribe pure silence as punctuation (".",
 # "...", "?!") — treat anything without a letter or digit as empty speech.
 _STT_NO_WORDS_RE = re.compile(r"^[\W_]*$")
@@ -94,22 +102,50 @@ def _normalize_stt_text(text: str) -> str:
 def _transcribe_with_groq(wav_buffer: io.BytesIO) -> str:
     """Transcribe a 16 kHz mono WAV buffer via the Groq Whisper endpoint.
 
-    Raises on any failure (unconfigured client, timeout, API error) so the
-    caller can fall back to recognizer.recognize_google().
+    The configured primary client is tried first; on HTTP 429 the remaining
+    keys in the Groq pool are tried in order. Raises on any failure
+    (unconfigured client, timeout, API error) so the caller can fall back to
+    recognizer.recognize_google().
     """
-    client = _groq_stt_client
-    if client is None:
+    keys = settings_service.get_key_pool("groq")
+    attempts: list[object] = []
+    if _groq_stt_client is not None:
+        attempts.append(_groq_stt_client)
+        rotation_keys = keys[1:]  # pool[0] is already the primary client
+    else:
+        rotation_keys = keys
+    for key in rotation_keys:
+        client = _stt_client_cache.get(key)
+        if client is None:
+            from groq import Groq
+            client = Groq(api_key=key)
+            _stt_client_cache[key] = client
+        attempts.append(client)
+    if not attempts:
         raise RuntimeError("Groq STT client not configured")
-    wav_buffer.seek(0)
-    result = client.with_options(timeout=STT_TIMEOUT_SECONDS).audio.transcriptions.create(
-        model=config.STT_MODEL,
-        file=("ptt.wav", wav_buffer.read(), "audio/wav"),
-        language=config.STT_LANGUAGE,
-        temperature=0.0,
-        response_format="text",
-    )
-    text = result if isinstance(result, str) else getattr(result, "text", "")
-    return (text or "").strip()
+
+    last_err: Exception | None = None
+    for client in attempts:
+        try:
+            wav_buffer.seek(0)
+            result = client.with_options(timeout=STT_TIMEOUT_SECONDS).audio.transcriptions.create(
+                model=config.STT_MODEL,
+                file=("ptt.wav", wav_buffer.read(), "audio/wav"),
+                language=config.STT_LANGUAGE,
+                temperature=0.0,
+                response_format="text",
+            )
+            text = result if isinstance(result, str) else getattr(result, "text", "")
+            return (text or "").strip()
+        except Exception as e:
+            last_err = e
+            status = getattr(e, "status_code", None) or getattr(
+                getattr(e, "response", None), "status_code", None)
+            print(f"[STT] Groq transcription attempt failed (HTTP {status}).")
+            if status == 429:
+                continue  # rate-limited: rotate to the next key in the pool
+            break
+    raise last_err if last_err else RuntimeError("Groq STT client not configured")
 
 # PTT Audio State
 is_ptt_recording: bool = False

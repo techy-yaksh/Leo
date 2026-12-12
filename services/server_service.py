@@ -272,7 +272,8 @@ def _record_turn(session_id: str, role: str, content: str, source: str) -> None:
         print(f"[Chat Store] persist failed ({role}): {e}")
 
 
-def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_response: bool = True, mutate_state: bool = True) -> str:
+def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_response: bool = True,
+                   mutate_state: bool = True, surface: str = "pill") -> str:
     """Core intent dispatcher: routes commands to agent reasoning, audio speech, or local lifecycle actions.
 
     expanded: HUD state for this turn (True = 1280x800 expanded, structured
@@ -281,6 +282,8 @@ def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_respon
     shutdown goodbye is always spoken as part of the exit UX.
     mutate_state: False keeps the global Island Pill HUD state untouched
     (Workspace turns are independent and must not hijack THINKING/SPEAKING).
+    surface: routing surface ("pill" | "workspace") that selects the
+    provider/model/fallback chain used by the agent.
     """
     global window_instance, is_expanded
     if expanded is None:
@@ -372,9 +375,9 @@ def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_respon
             speak(spoken, non_blocking=True)
         return response_text
 
-    # Execute intelligent command via Groq Agent
-    print(f"[Orchestrator] Dispatching to Groq Agent: \"{user_text}\"")
-    response_text = process_agent_command(user_text, is_expanded=expanded)
+    # Execute intelligent command via the surface-routed provider
+    print(f"[Orchestrator] Dispatching to {surface} agent: \"{user_text}\"")
+    response_text = process_agent_command(user_text, is_expanded=expanded, surface=surface)
     print(f"[Orchestrator] Agent generated response ({len(response_text)} chars): \"{response_text[:80]}...\"")
 
     if mutate_state:
@@ -420,6 +423,7 @@ def process_command():
         expanded=expanded,
         speak_response=speak_flag,
         mutate_state=source != 'workspace',
+        surface='workspace' if source == 'workspace' else 'pill',
     )
     if sync_chat:
         _record_turn(session_id, 'assistant', response or '', source)
@@ -498,6 +502,7 @@ def stream_command():
         resp = execute_intent(
             user_text, expanded=expanded, speak_response=speak_flag,
             mutate_state=mutate_state,
+            surface='workspace' if source == 'workspace' else 'pill',
         )
         if sync_chat:
             _record_turn(session_id, 'assistant', resp or '', source)
@@ -549,7 +554,11 @@ def stream_command():
             tts_session.feed(sentence)
 
         try:
-            for event in process_agent_command_stream(user_text, is_expanded=expanded):
+            for event in process_agent_command_stream(
+                user_text,
+                is_expanded=expanded,
+                surface='workspace' if source == 'workspace' else 'pill',
+            ):
                 if event["type"] == "token":
                     if t_first_token is None:
                         t_first_token = time.monotonic()
@@ -1012,6 +1021,23 @@ def control_fleet():
     """Dispatch one Mothership fleet command (open panels, toggle pill, ...)."""
     data = request.json or {}
     result = settings_service.fleet_action(data.get("action", ""), data)
+    return jsonify(result), (200 if result.get("ok") else 400)
+
+
+@app.route('/api/control/keys', methods=['POST'])
+def control_keys():
+    """Multi-provider key vault ops: add / remove / reorder (promote).
+
+    Accepts {"action": "add|remove|reorder", "provider": "groq|gemini|openrouter",
+    "api_key": "...", "index": n}. Responses contain masked hints only — raw
+    key values are NEVER echoed back."""
+    data = request.json or {}
+    result = settings_service.key_pool_action(
+        data.get("action", ""),
+        data.get("provider", ""),
+        api_key=data.get("api_key"),
+        index=data.get("index"),
+    )
     return jsonify(result), (200 if result.get("ok") else 400)
 
 

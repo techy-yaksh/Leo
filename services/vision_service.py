@@ -140,13 +140,96 @@ def _vision_persona_prefix(is_expanded: bool = False) -> str:
     return _VISION_NEUTRAL_PREFIX if neutral else _VISION_BUTLER_PREFIX
 
 
+def _vision_via_gemini(key: str, model: str, framed_prompt: str, b64_data: str) -> str:
+    """Gemini multimodal analysis with a specific pool key."""
+    if not HAS_GENAI:
+        raise RuntimeError("google-genai package not installed")
+    client = genai.Client(api_key=key)
+    try:
+        interaction = client.interactions.create(
+            model=model,
+            input=[
+                {"type": "text", "text": framed_prompt},
+                {"type": "image", "data": b64_data, "mime_type": "image/jpeg"}
+            ]
+        )
+        return (interaction.output_text or "").strip()
+    except Exception as e:
+        # Interactions API not available on this model/key: generate_content fallback.
+        response = client.models.generate_content(
+            model=model,
+            contents=[
+                framed_prompt,
+                {"mime_type": "image/jpeg", "data": base64.b64decode(b64_data)}
+            ]
+        )
+        return (response.text or "").strip()
+
+
+def _vision_via_openai_compat(provider: str, key: str, model: str,
+                              framed_prompt: str, b64_data: str) -> str:
+    """Vision via an OpenAI-compatible endpoint (groq / openrouter pools)."""
+    from services.agent_service import _client_for
+    base = {"groq": "meta-llama/llama-4-scout-17b-16e-instruct",
+            "openrouter": "google/gemini-2.5-flash"}.get(provider, model)
+    model_id = model if provider == "openrouter" else base
+    client = _client_for(provider, key)
+    if client is None:
+        raise RuntimeError(f"{provider} client unavailable")
+    chat_completion = client.chat.completions.create(
+        model=model_id,
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": framed_prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_data}"}}
+                ]
+            }
+        ],
+        max_tokens=1000
+    )
+    return (chat_completion.choices[0].message.content or "").strip()
+
+
+def _analyze_with_routing(framed_prompt: str, b64_data: str) -> str:
+    """Route the vision call through VISION_PROVIDER + VISION_MODEL, rotating
+    keys on 429/401/403, then falling back through the remaining providers."""
+    from services import settings_service
+    from services.agent_service import _is_rate_or_auth
+
+    chain: list[str] = []
+    for p in (config.VISION_PROVIDER, "gemini", "openrouter", "groq"):
+        if p and p not in chain:
+            chain.append(p)
+
+    last_err: Exception | None = None
+    for provider in chain:
+        model = config.VISION_MODEL if provider == config.VISION_PROVIDER else (
+            config.GEMINI_MODEL if provider == "gemini" else ""
+        )
+        for key in (settings_service.get_key_pool(provider) or [""]):
+            try:
+                if provider == "gemini":
+                    return _vision_via_gemini(key, model or "gemini-3.8-flash", framed_prompt, b64_data)
+                if provider in ("groq", "openrouter"):
+                    return _vision_via_openai_compat(provider, key, model, framed_prompt, b64_data)
+            except Exception as e:
+                last_err = e
+                print(f"[Vision Rotation] {provider} attempt failed: {e}")
+                if _is_rate_or_auth(e):
+                    continue  # rotate to the next key
+                break  # try the next provider
+    raise RuntimeError(f"All vision providers failed: {last_err}")
+
+
 def analyze_screen_with_gemini(prompt: str, b64_img: Optional[str] = None,
                                is_expanded: bool = False) -> str:
     """
-    Sends the user prompt and the base64 screen image to the `gemini-3.8-flash`
-    multimodal model using the official Google GenAI SDK. The prompt is framed
-    by the active persona (config.LEO_PERSONA_MODE) without altering the
-    visual payload or accuracy.
+    Sends the user prompt and the base64 screen image through the configured
+    vision surface (VISION_PROVIDER + VISION_MODEL with key rotation and
+    provider fallback). The prompt is framed by the active persona
+    (config.LEO_PERSONA_MODE) without altering the visual payload or accuracy.
     """
     start_time = time.time()
     b64_data = b64_img or capture_screen_b64()
@@ -158,72 +241,12 @@ def analyze_screen_with_gemini(prompt: str, b64_img: Optional[str] = None,
             "Please ensure your screen is unlocked and permissions are granted."
         )
 
-    api_key = config.GEMINI_API_KEY or os.getenv("GEMINI_API_KEY", "").strip()
-
-    # Fallback to Groq Vision if GEMINI_API_KEY is not set
-    if not api_key:
-        if config.GROQ_API_KEY:
-            try:
-                from groq import Groq
-                groq_client = Groq(api_key=config.GROQ_API_KEY)
-                print("[Vision Pipeline] GEMINI_API_KEY not set. Using Groq Vision as fallback...")
-                chat_completion = groq_client.chat.completions.create(
-                    model="llama-3.2-11b-vision-preview",
-                    messages=[
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": framed_prompt},
-                                {
-                                    "type": "image_url",
-                                    "image_url": {"url": f"data:image/jpeg;base64,{b64_data}"}
-                                }
-                            ]
-                        }
-                    ],
-                    max_tokens=1000
-                )
-                analysis = chat_completion.choices[0].message.content or ""
-                print(f"[Vision Pipeline] Groq vision analysis completed in {time.time() - start_time:.2f}s.")
-                return analysis.strip()
-            except Exception as e:
-                print(f"[Vision Groq Fallback Error]: {e}")
-
-        return (
-            "Screen captured successfully! However, GEMINI_API_KEY is not set in your .env file. "
-            "Please add your free API key at https://aistudio.google.com/ to unlock Gemini 3.8 Flash vision."
-        )
-
-    if not HAS_GENAI:
-        return "The google-genai package is required. Run 'pip install google-genai'."
-
     try:
-        print(f"[Vision Pipeline] Invoking {config.GEMINI_MODEL} with multimodal image payload...")
-        client = genai.Client(api_key=api_key)
-
-        # Gemini 3.8 Flash natively accepts multimodal inputs via Interactions API
-        interaction = client.interactions.create(
-            model=config.GEMINI_MODEL,
-            input=[
-                {"type": "text", "text": framed_prompt},
-                {"type": "image", "data": b64_data, "mime_type": "image/jpeg"}
-            ]
-        )
-
-        analysis = (interaction.output_text or "").strip()
-        print(f"[Vision Pipeline] Gemini 3.8 Flash analysis completed in {time.time() - start_time:.2f}s.")
+        print(f"[Vision Pipeline] Invoking {config.VISION_PROVIDER}:{config.VISION_MODEL} "
+              f"with multimodal image payload...")
+        analysis = _analyze_with_routing(framed_prompt, b64_data)
+        print(f"[Vision Pipeline] Analysis completed in {time.time() - start_time:.2f}s.")
         return analysis
-
     except Exception as e:
-        print(f"[Vision Error - Interactions API]: {e}. Attempting generate_content fallback...")
-        try:
-            response = client.models.generate_content(
-                model=config.GEMINI_MODEL,
-                contents=[
-                    framed_prompt,
-                    {"mime_type": "image/jpeg", "data": base64.b64decode(b64_data)}
-                ]
-            )
-            return (response.text or "").strip()
-        except Exception as ex2:
-            return f"Error analyzing screen via Gemini: {str(ex2)}"
+        print(f"[Vision Error]: {e}")
+        return f"Error analyzing screen: {str(e)}"

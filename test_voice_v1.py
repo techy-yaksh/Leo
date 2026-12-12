@@ -896,7 +896,7 @@ class VoiceV1Tests(unittest.TestCase):
              mock.patch.object(server_service, "speak") as speak_mock:
             reply = server_service.execute_intent("status report", expanded=True)
         self.assertEqual(reply, response)
-        agent_mock.assert_called_once_with("status report", is_expanded=True)
+        agent_mock.assert_called_once_with("status report", is_expanded=True, surface="pill")
         speak_mock.assert_called_once()
         spoken = speak_mock.call_args[0][0]
         self.assertIn("full breakdown on your display, Sir.", spoken)
@@ -926,9 +926,10 @@ class VoiceV1Tests(unittest.TestCase):
             def end(self):
                 self.is_finished = True
 
-        def fake_stream(user_text, is_expanded=False):
+        def fake_stream(user_text, is_expanded=False, surface="pill"):
             recorded["user_text"] = user_text
             recorded["is_expanded"] = is_expanded
+            recorded["surface"] = surface
             yield {"type": "token", "data": "Hello Sir.\n\n### Steps\n"}
             yield {"type": "token", "data": "- **Step 1:** Go."}
             yield {"type": "final", "data": "Hello Sir.\n\n### Steps\n- **Step 1:** Go."}
@@ -986,7 +987,7 @@ class VoiceV1Tests(unittest.TestCase):
                                mock.MagicMock(return_value="Test reply.")) as agent_mock, \
              mock.patch.object(server_service, "speak") as speak_mock:
             reply = server_service.execute_intent("hello there")
-        agent_mock.assert_called_once_with("hello there", is_expanded=False)
+        agent_mock.assert_called_once_with("hello there", is_expanded=False, surface="pill")
         self.assertEqual(reply, "Test reply.")
         speak_mock.assert_called_once_with("Test reply.", non_blocking=True)
 

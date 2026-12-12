@@ -9,10 +9,12 @@ Orchestrates dual-API AI capabilities:
 
 import json
 import os
+from types import SimpleNamespace
 from typing import Any, Callable, Generator
 from groq import Groq
 
 import config
+from services import settings_service
 from services.system_service import (
     open_application,
     locate_file,
@@ -23,7 +25,7 @@ from services.system_service import (
 )
 from services.vision_service import capture_screen_b64, analyze_screen_with_gemini
 
-# Initialize Groq client securely from central config
+# Initialize Groq client securely from central config (primary pool key).
 groq_client: Groq | None = None
 if config.GROQ_API_KEY and "your_" not in config.GROQ_API_KEY.lower():
     try:
@@ -33,6 +35,187 @@ if config.GROQ_API_KEY and "your_" not in config.GROQ_API_KEY.lower():
         groq_client = None
 
 conversation_history: list[dict[str, Any]] = []
+
+# ============================================================================
+# MULTI-PROVIDER EXECUTION + KEY ROTATION
+# ============================================================================
+# Providers:
+#   groq       -> OpenAI-compatible Groq LPU endpoint
+#   openrouter -> OpenAI-compatible OpenRouter endpoint (heavy Workspace tasks)
+#   gemini     -> Google GenAI SDK (fallback chain; no tool calling here)
+#
+# call_with_rotation(surface, ...) resolves (provider, model, fallback) per
+# surface ("pill" | "workspace"), rotates through the provider's key pool on
+# HTTP 429/401/403, then fails over to the fallback provider.
+
+try:
+    from google import genai as _genai
+    HAS_GENAI = True
+except ImportError:
+    _genai = None
+    HAS_GENAI = False
+
+_PROVIDER_BASE_URLS: dict[str, str | None] = {
+    "groq": None,
+    "openrouter": config.OPENROUTER_BASE_URL,
+}
+
+_client_cache: dict[tuple[str, str], Groq] = {}
+
+
+def _client_for(provider: str, key: str) -> Groq | None:
+    """Cached OpenAI-compatible client per (provider, key). Never logs keys."""
+    cache_key = (provider, key)
+    client = _client_cache.get(cache_key)
+    if client is not None:
+        return client
+    try:
+        client = Groq(api_key=key, base_url=_PROVIDER_BASE_URLS.get(provider))
+    except Exception as e:
+        print(f"[Provider Client Error] {provider}: {e}")
+        return None
+    _client_cache[cache_key] = client
+    return client
+
+
+def _status_of(e: Exception) -> int | None:
+    status = getattr(e, "status_code", None)
+    if status is None:
+        status = getattr(getattr(e, "response", None), "status_code", None)
+    if status is None:
+        status = getattr(e, "code", None)
+    if status is None:
+        text = str(e)
+        for code in (429, 401, 403):
+            if str(code) in text:
+                status = code
+                break
+    try:
+        return int(status) if status is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_rate_or_auth(e: Exception) -> bool:
+    return _status_of(e) in (429, 401, 403)
+
+
+def _surface_routing(surface: str) -> tuple[str, str, str]:
+    """(primary provider, primary model, fallback provider) for a surface."""
+    surface = (surface or "pill").strip().lower()
+    if surface == "workspace":
+        return config.WORKSPACE_PROVIDER, config.WORKSPACE_MODEL, config.WORKSPACE_FALLBACK_PROVIDER
+    return config.PILL_PROVIDER, config.PILL_MODEL, config.PILL_FALLBACK_PROVIDER
+
+
+def _default_model(provider: str) -> str:
+    return {
+        "groq": config.GROQ_MODEL,
+        "gemini": config.GEMINI_MODEL,
+        "openrouter": config.WORKSPACE_MODEL,
+    }.get(provider, config.GROQ_MODEL)
+
+
+def _gemini_stream_chunks(text: str):
+    """Unify a completed Gemini answer into OpenAI-style stream chunks so the
+    streaming pipeline stays provider-agnostic."""
+    for i in range(0, len(text), 120):
+        yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=text[i:i + 120]))])
+
+
+def _gemini_completion(messages: list[dict], stream: bool, max_tokens: int | None, model: str):
+    """Gemini fallback path (conversational text; tool calls are not supported)."""
+    if not HAS_GENAI:
+        raise RuntimeError("google-genai package not installed")
+    system_text = "\n".join(m.get("content", "") for m in messages if m.get("role") == "system")
+    contents: list[dict] = []
+    for m in messages:
+        role = m.get("role")
+        content = m.get("content") or ""
+        if not content:
+            continue
+        if role == "user":
+            contents.append({"role": "user", "parts": [{"text": content}]})
+        elif role == "assistant":
+            contents.append({"role": "model", "parts": [{"text": content}]})
+        elif role == "tool":
+            contents.append({"role": "user", "parts": [{"text": "[Tool result] " + content}]})
+
+    client = _genai.Client(api_key=_gemini_key[0])
+    result = client.models.generate_content(
+        model=model,
+        contents=contents,
+        config={"system_instruction": system_text} if system_text else None,
+    )
+    text = (getattr(result, "text", "") or "").strip()
+    if stream:
+        return _gemini_stream_chunks(text)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=text, tool_calls=None))]
+    )
+
+
+_gemini_key: list[str] = [""]  # set per rotation attempt (module-level mutable)
+
+
+def call_with_rotation(surface: str, messages: list[dict], stream: bool = False,
+                       tools: list | None = None, max_tokens: int | None = None):
+    """Surface-aware provider execution with key rotation and provider fallback.
+
+    Rotates through the primary provider's key pool on HTTP 429/401/403, then
+    fails over to the configured fallback provider. Returns
+    (response_or_stream, provider_used). Raises RuntimeError when every
+    provider/key is exhausted. Never logs or returns raw key material.
+    """
+    primary, primary_model, fallback = _surface_routing(surface)
+    chain: list[str] = []
+    for p in (primary, fallback):
+        if p and p not in chain:
+            chain.append(p)
+
+    last_err: Exception | None = None
+    for provider in chain:
+        model = primary_model if provider == primary else _default_model(provider)
+
+        if provider == "gemini":
+            for key in (settings_service.get_key_pool("gemini") or [""]):
+                _gemini_key[0] = key
+                try:
+                    return _gemini_completion(messages, stream, max_tokens, model), "gemini"
+                except Exception as e:
+                    last_err = e
+                    print(f"[Provider Rotation] gemini key attempt failed: {_status_of(e)}")
+                    if not _is_rate_or_auth(e):
+                        break
+                    continue
+            continue
+
+        keys = settings_service.get_key_pool(provider)
+        for key in keys:
+            client = _client_for(provider, key)
+            if client is None:
+                continue
+            kwargs: dict[str, Any] = {
+                "model": model,
+                "messages": messages,
+                "stream": stream,
+            }
+            if max_tokens:
+                kwargs["max_tokens"] = max_tokens
+            if tools and provider in ("groq", "openrouter"):
+                kwargs["tools"] = tools
+                kwargs["tool_choice"] = "auto"
+            try:
+                return client.chat.completions.create(**kwargs), provider
+            except Exception as e:
+                last_err = e
+                status = _status_of(e)
+                print(f"[Provider Rotation] {provider} key attempt failed (HTTP {status}).")
+                if _is_rate_or_auth(e):
+                    continue  # rotate to the next key in the pool
+                break  # non-retryable here -> fail over to the fallback provider
+
+    raise RuntimeError(f"All providers failed for surface '{surface}': {last_err}")
 
 
 def load_conversation_context(messages: list[dict]) -> None:
@@ -50,10 +233,11 @@ def load_conversation_context(messages: list[dict]) -> None:
 
 
 def refresh_clients() -> bool:
-    """Mothership hot-reload: (re)build the Groq client from the live config
-    key without restarting Python. Returns True when a client is active."""
+    """Mothership hot-reload: (re)build the primary Groq client from the live
+    key pool (index 0) without restarting Python. Returns True when active."""
     global groq_client
-    key = (getattr(config, "GROQ_API_KEY", "") or os.environ.get("GROQ_API_KEY", "") or "").strip()
+    keys = settings_service.get_key_pool("groq")
+    key = keys[0] if keys else (getattr(config, "GROQ_API_KEY", "") or os.environ.get("GROQ_API_KEY", "") or "").strip()
     if not key or "your_" in key.lower():
         groq_client = None
         return False
@@ -275,9 +459,11 @@ TOOL_MAP: dict[str, Callable[..., str]] = {
 }
 
 
-def process_agent_command_stream(user_input: str, is_expanded: bool = False) -> Generator[dict[str, Any], None, None]:
+def process_agent_command_stream(user_input: str, is_expanded: bool = False,
+                                 surface: str = "pill") -> Generator[dict[str, Any], None, None]:
     """
-    Stream tokens in real-time from Groq LPU, or route to Gemini 3.8 Flash multimodal vision.
+    Stream tokens from the surface-routed provider (with key rotation and
+    fallback), or route to screen vision.
     Yields events:
       {"type": "status", "data": "..."}
       {"type": "token", "data": "..."}
@@ -319,9 +505,10 @@ def process_agent_command_stream(user_input: str, is_expanded: bool = False) -> 
         yield {"type": "final", "data": analysis_result}
         return
 
-    # Standard Conversational & System Tool Path via Groq
-    if not groq_client:
-        msg = "I am online. Please set a valid GROQ_API_KEY in your .env file."
+    # Standard Conversational & System Tool Path (surface-routed provider)
+    if not (settings_service.get_key_pool("groq") or settings_service.get_key_pool("openrouter")
+            or settings_service.get_key_pool("gemini")):
+        msg = "I am online. Please add an API key in the Control Panel's Key Vault."
         yield {"type": "token", "data": msg}
         yield {"type": "final", "data": msg}
         return
@@ -335,12 +522,12 @@ def process_agent_command_stream(user_input: str, is_expanded: bool = False) -> 
 
     try:
         # Step 1: Detect if a system tool needs execution
-        initial_response = groq_client.chat.completions.create(
-            model=config.GROQ_MODEL,
+        initial_response, provider_used = call_with_rotation(
+            surface,
             messages=messages_to_send,
+            stream=False,
             tools=TOOLS,
-            tool_choice="auto",
-            max_tokens=(config.GROQ_MAX_TOKENS_EXPANDED if is_expanded else config.GROQ_MAX_TOKENS)
+            max_tokens=(config.GROQ_MAX_TOKENS_EXPANDED if is_expanded else config.GROQ_MAX_TOKENS),
         )
         response_message = initial_response.choices[0].message
 
@@ -416,11 +603,11 @@ def process_agent_command_stream(user_input: str, is_expanded: bool = False) -> 
                 }]
             )
             try:
-                followup_stream = groq_client.chat.completions.create(
-                    model=config.GROQ_MODEL,
+                followup_stream, _ = call_with_rotation(
+                    surface,
                     messages=followup_messages,
                     stream=True,
-                    max_tokens=(config.GROQ_MAX_TOKENS_EXPANDED if is_expanded else config.GROQ_MAX_TOKENS)
+                    max_tokens=(config.GROQ_MAX_TOKENS_EXPANDED if is_expanded else config.GROQ_MAX_TOKENS),
                 )
                 full_content: list[str] = []
                 for chunk in followup_stream:
@@ -442,11 +629,11 @@ def process_agent_command_stream(user_input: str, is_expanded: bool = False) -> 
             return
 
         # Step 2: Stream response tokens with zero latency
-        stream_response = groq_client.chat.completions.create(
-            model=config.GROQ_MODEL,
+        stream_response, provider_used = call_with_rotation(
+            surface,
             messages=messages_to_send,
             stream=True,
-            max_tokens=(config.GROQ_MAX_TOKENS_EXPANDED if is_expanded else config.GROQ_MAX_TOKENS)
+            max_tokens=(config.GROQ_MAX_TOKENS_EXPANDED if is_expanded else config.GROQ_MAX_TOKENS),
         )
 
         full_content: list[str] = []
@@ -467,10 +654,10 @@ def process_agent_command_stream(user_input: str, is_expanded: bool = False) -> 
         yield {"type": "final", "data": err_msg}
 
 
-def process_agent_command(user_input: str, is_expanded: bool = False) -> str:
+def process_agent_command(user_input: str, is_expanded: bool = False, surface: str = "pill") -> str:
     """Synchronous convenience wrapper over the streaming generator."""
     final_text = ""
-    for event in process_agent_command_stream(user_input, is_expanded=is_expanded):
+    for event in process_agent_command_stream(user_input, is_expanded=is_expanded, surface=surface):
         if event["type"] == "final":
             final_text = event["data"]
     return final_text

@@ -254,6 +254,188 @@ class ControlPanelTests(unittest.TestCase):
             self.assertTrue(resp.get_json()["ok"])
             self.assertEqual(self.pub_mock.call_args.args[0], action)
 
+    # ==========================================================================
+    # Multi-key vault: /api/control/keys (add / remove / reorder)
+    # ==========================================================================
+    def _clear_pool_envs(self):
+        for env in ("GROQ_API_KEYS", "GEMINI_API_KEYS", "OPENROUTER_API_KEYS",
+                    "GROQ_API_KEY", "GEMINI_API_KEY"):
+            os.environ.pop(env, None)
+
+    def test_17_vault_add_remove_reorder(self):
+        self._clear_pool_envs()
+        try:
+            # add (returns masked hints only)
+            with mock.patch.object(agent_service, "refresh_clients", return_value=True), \
+                 mock.patch.object(speech_service, "refresh_clients", return_value=True), \
+                 mock.patch.object(vision_service, "refresh_clients", return_value=True):
+                resp = self.client.post("/api/control/keys",
+                                        json={"action": "add", "provider": "openrouter",
+                                              "api_key": "sk-or-unit-1111"})
+            self.assertEqual(resp.status_code, 200)
+            body_text = resp.get_data(as_text=True)
+            self.assertNotIn("sk-or-unit-1111", body_text)  # raw never echoed
+            self.assertEqual(resp.get_json()["keys"], [{"index": 0, "hint": settings_service.mask_secret("sk-or-unit-1111")}])
+
+            resp = self.client.post("/api/control/keys",
+                                    json={"action": "add", "provider": "openrouter",
+                                          "api_key": "sk-or-unit-2222"})
+            self.assertEqual(resp.status_code, 200)
+
+            # persisted to temp .env + os.environ + config
+            with open(settings_service.ENV_PATH, "r", encoding="utf-8") as f:
+                self.assertIn("OPENROUTER_API_KEYS", f.read())
+            self.assertEqual(config.OPENROUTER_API_KEYS,
+                             ["sk-or-unit-1111", "sk-or-unit-2222"])
+            self.assertEqual(os.environ["OPENROUTER_API_KEYS"],
+                             "sk-or-unit-1111,sk-or-unit-2222")
+
+            # duplicate add rejected
+            resp = self.client.post("/api/control/keys",
+                                    json={"action": "add", "provider": "openrouter",
+                                          "api_key": "sk-or-unit-1111"})
+            self.assertEqual(resp.status_code, 400)
+
+            # reorder: promote index 1 to primary
+            resp = self.client.post("/api/control/keys",
+                                    json={"action": "reorder", "provider": "openrouter", "index": 1})
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual([k["hint"] for k in resp.get_json()["keys"]], [
+                settings_service.mask_secret("sk-or-unit-2222"),
+                settings_service.mask_secret("sk-or-unit-1111"),
+            ])
+            self.assertEqual(config.OPENROUTER_API_KEYS[0], "sk-or-unit-2222")
+
+            # remove
+            resp = self.client.post("/api/control/keys",
+                                    json={"action": "remove", "provider": "openrouter", "index": 1})
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(len(resp.get_json()["keys"]), 1)
+
+            # remove out of range -> 400
+            resp = self.client.post("/api/control/keys",
+                                    json={"action": "remove", "provider": "openrouter", "index": 5})
+            self.assertEqual(resp.status_code, 400)
+        finally:
+            self._clear_pool_envs()
+
+    def test_18_state_key_pools_masked_only(self):
+        os.environ["GROQ_API_KEYS"] = "gsk_pool_secret_aaa, gsk_pool_secret_bbb"
+        os.environ["GROQ_API_KEY"] = ""
+        with mock.patch.object(config, "GROQ_API_KEY", ""):
+            try:
+                resp = self.client.get("/api/control/state")
+                body = resp.get_data(as_text=True)
+                self.assertNotIn("gsk_pool_secret_aaa", body)
+                self.assertNotIn("gsk_pool_secret_bbb", body)
+                pools = json.loads(body)["key_pools"]
+                self.assertEqual([c["hint"] for c in pools["groq"]],
+                                 [settings_service.mask_secret("gsk_pool_secret_aaa"),
+                                  settings_service.mask_secret("gsk_pool_secret_bbb")])
+                self.assertIn("openrouter", pools)
+            finally:
+                os.environ.pop("GROQ_API_KEYS", None)
+
+    def test_19_routing_settings_apply_and_validate(self):
+        resp = self.client.post("/api/control/settings", json={
+            "WORKSPACE_PROVIDER": "groq",
+            "WORKSPACE_MODEL": "llama-3.3-70b-versatile",
+        })
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(config.WORKSPACE_PROVIDER, "groq")
+        self.assertEqual(config.WORKSPACE_MODEL, "llama-3.3-70b-versatile")
+        self.assertEqual(os.environ["WORKSPACE_PROVIDER"], "groq")
+
+        # state exposes the routing block
+        state = self.client.get("/api/control/state").get_json()
+        self.assertEqual(state["settings"]["routing"]["WORKSPACE_PROVIDER"], "groq")
+        self.assertIn("providers", state["settings"]["routing"])
+
+        # invalid provider / model rejected
+        for payload in ({"PILL_PROVIDER": "azure"},
+                        {"PILL_MODEL": "bad model"},
+                        {"VISION_PROVIDER": "GPT"}):
+            resp = self.client.post("/api/control/settings", json=payload)
+            self.assertEqual(resp.status_code, 400, f"should reject: {payload}")
+
+    def test_20_legacy_secret_promotes_pool_primary(self):
+        self._clear_pool_envs()
+        try:
+            key = "gsk_promote_me_777"
+            with mock.patch.object(agent_service, "refresh_clients", return_value=True), \
+                 mock.patch.object(speech_service, "refresh_clients", return_value=True), \
+                 mock.patch.object(vision_service, "refresh_clients", return_value=True):
+                resp = self.client.post("/api/control/settings", json={"GROQ_API_KEY": key})
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(config.GROQ_API_KEYS[0], key)
+            self.assertEqual(os.environ["GROQ_API_KEYS"], key)
+        finally:
+            self._clear_pool_envs()
+
+    # ==========================================================================
+    # Rotation + provider fallback (unit, via fakes)
+    # ==========================================================================
+    def test_21_call_with_rotation_key_rotation_then_fallback(self):
+        from types import SimpleNamespace
+        from services import agent_service as ag
+
+        # Two Groq keys; the first client 429s, the second succeeds.
+        ok_resp = SimpleNamespace(choices=[SimpleNamespace(
+            message=SimpleNamespace(content="fallback ok", tool_calls=None))])
+        ok_client = mock.Mock()
+        ok_client.chat.completions.create.return_value = ok_resp
+        rate_client = mock.Mock()
+        rate_client.chat.completions.create.side_effect = RuntimeError("429 rate limited")
+        fake_clients = {"k1": rate_client, "k2": ok_client}
+
+        with mock.patch.object(ag.settings_service, "get_key_pool",
+                               side_effect=lambda p: ["k1", "k2"] if p == "groq" else
+                               (["g1"] if p == "gemini" else [])), \
+             mock.patch.object(ag, "_client_for", side_effect=lambda p, k: fake_clients.get(k)), \
+             mock.patch.object(config, "PILL_PROVIDER", "groq"), \
+             mock.patch.object(config, "PILL_MODEL", "m1"), \
+             mock.patch.object(config, "PILL_FALLBACK_PROVIDER", "gemini"):
+            response, provider = ag.call_with_rotation(
+                "pill", messages=[{"role": "user", "content": "hi"}], stream=False)
+        self.assertEqual(provider, "groq")
+        self.assertEqual(response.choices[0].message.content, "fallback ok")
+        # k1 attempted once (429 -> rotate), then k2 answered.
+        self.assertEqual(rate_client.chat.completions.create.call_count, 1)
+        ok_client.chat.completions.create.assert_called_once()
+
+    def test_22_call_with_rotation_provider_fallback(self):
+        from types import SimpleNamespace
+        from services import agent_service as ag
+
+        # Groq keys all fail with 401; gemini fallback succeeds.
+        gemini_resp = SimpleNamespace(choices=[SimpleNamespace(
+            message=SimpleNamespace(content="gemini ok", tool_calls=None))])
+        fail_client = mock.Mock()
+        fail_client.chat.completions.create.side_effect = RuntimeError("401 unauthorized")
+
+        with mock.patch.object(ag.settings_service, "get_key_pool",
+                               side_effect=lambda p: ["k1"] if p == "groq" else
+                               (["g1"] if p == "gemini" else [])), \
+             mock.patch.object(ag, "_client_for", return_value=fail_client), \
+             mock.patch.object(ag, "_gemini_completion", return_value=gemini_resp), \
+             mock.patch.object(config, "PILL_PROVIDER", "groq"), \
+             mock.patch.object(config, "PILL_MODEL", "m1"), \
+             mock.patch.object(config, "PILL_FALLBACK_PROVIDER", "gemini"):
+            response, provider = ag.call_with_rotation(
+                "pill", messages=[{"role": "user", "content": "hi"}], stream=False)
+        self.assertEqual(provider, "gemini")
+        self.assertEqual(response.choices[0].message.content, "gemini ok")
+
+    def test_23_workspace_surface_uses_workspace_routing(self):
+        from services import agent_service as ag
+        provider, model, fallback = ag._surface_routing("workspace")
+        self.assertEqual(provider, config.WORKSPACE_PROVIDER)
+        self.assertEqual(model, config.WORKSPACE_MODEL)
+        self.assertEqual(fallback, config.WORKSPACE_FALLBACK_PROVIDER)
+        provider, model, fallback = ag._surface_routing("pill")
+        self.assertEqual(provider, config.PILL_PROVIDER)
+        self.assertEqual(model, config.PILL_MODEL)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
