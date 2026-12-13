@@ -36,6 +36,10 @@ from services.vision_service import capture_screen_b64, analyze_screen_with_gemi
 from services import quick_action_service
 from services import productivity_service
 from services import settings_service
+from services import pill_media_service
+from services import deadline_service
+from services import clipboard_service
+from services import hud_store
 
 # Suppress Werkzeug HTTP request logging
 logging.getLogger('werkzeug').setLevel(logging.ERROR)
@@ -636,6 +640,8 @@ def stream_command():
 @app.route('/trigger_vision', methods=['POST'])
 def trigger_vision():
     """Dedicated endpoint to trigger multimodal screen analysis immediately."""
+    if hud_store.get_flag("privacy"):
+        return jsonify({"status": "blocked", "message": "Privacy mode is on — screen capture is disabled."}), 403
     if not config.VISION_ENABLED:
         return jsonify({"error": "Vision analysis is disabled. Enable it in the Mothership Control Panel."}), 403
     data = request.json or {}
@@ -745,6 +751,109 @@ def reminder_delete(reminder_id):
     if not productivity_service.delete_reminder(reminder_id):
         return jsonify({"ok": False, "message": "Reminder not found."}), 404
     return jsonify({"ok": True})
+
+
+# ==============================================================================
+# ISLAND HUD PHASE 1 — deadlines, clipboard ring, privacy mode
+# ==============================================================================
+
+@app.route('/api/deadlines', methods=['GET'])
+def api_deadlines_list():
+    return jsonify({"deadlines": deadline_service.list_deadlines(include_completed=True)})
+
+
+@app.route('/api/deadlines', methods=['POST'])
+def api_deadlines_add():
+    data = request.json or {}
+    try:
+        if data.get('text'):
+            item = deadline_service.add_deadline(text=data.get('text'))
+        else:
+            item = deadline_service.add_deadline(
+                title=data.get('title'),
+                tag=data.get('tag'),
+                due=data.get('due'),
+            )
+    except ValueError as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 400
+    productivity_service.log_activity("deadline", f"Deadline added: {item['title']}")
+    return jsonify({"ok": True, "deadline": item}), 201
+
+
+@app.route('/api/deadlines/<deadline_id>/complete', methods=['POST'])
+def api_deadline_complete(deadline_id):
+    item = deadline_service.complete_deadline(deadline_id)
+    if item is None:
+        return jsonify({"ok": False, "message": "Deadline not found."}), 404
+    productivity_service.log_activity("deadline", f"Deadline completed: {item['title']}")
+    return jsonify({"ok": True, "deadline": item})
+
+
+@app.route('/api/deadlines/<deadline_id>', methods=['DELETE'])
+def api_deadline_delete(deadline_id):
+    if not deadline_service.delete_deadline(deadline_id):
+        return jsonify({"ok": False, "message": "Deadline not found."}), 404
+    return jsonify({"ok": True})
+
+
+@app.route('/api/clipboard', methods=['GET'])
+def api_clipboard_list():
+    return jsonify({
+        "items": clipboard_service.list_items(),
+        "paused": hud_store.get_flag("clipboard_paused"),
+        "privacy": hud_store.get_flag("privacy"),
+    })
+
+
+@app.route('/api/clipboard/pin', methods=['POST'])
+def api_clipboard_pin():
+    data = request.json or {}
+    item = clipboard_service.set_pinned(data.get('id', ''), bool(data.get('pinned', True)))
+    if item is None:
+        return jsonify({"ok": False, "message": "Clipboard item not found."}), 404
+    return jsonify({"ok": True, "item": item})
+
+
+@app.route('/api/clipboard/snippet', methods=['POST'])
+def api_clipboard_snippet():
+    data = request.json or {}
+    try:
+        item = clipboard_service.add_snippet(data.get('content', ''))
+    except ValueError as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 400
+    return jsonify({"ok": True, "item": item}), 201
+
+
+@app.route('/api/clipboard/pause', methods=['POST'])
+def api_clipboard_pause():
+    data = request.json or {}
+    paused = clipboard_service.set_paused(bool(data.get('paused', True)))
+    return jsonify({"ok": True, "paused": paused})
+
+
+@app.route('/api/clipboard/clear', methods=['POST'])
+def api_clipboard_clear():
+    removed = clipboard_service.clear_unpinned()
+    return jsonify({"ok": True, "removed": removed})
+
+
+@app.route('/api/clipboard/<item_id>', methods=['DELETE'])
+def api_clipboard_delete(item_id):
+    if not clipboard_service.delete_item(item_id):
+        return jsonify({"ok": False, "message": "Clipboard item not found."}), 404
+    return jsonify({"ok": True})
+
+
+@app.route('/api/privacy', methods=['GET'])
+def api_privacy_get():
+    return jsonify({"enabled": hud_store.get_flag("privacy")})
+
+
+@app.route('/api/privacy', methods=['POST'])
+def api_privacy_set():
+    data = request.json or {}
+    enabled = clipboard_service.set_privacy(bool(data.get('enabled')))
+    return jsonify({"ok": True, "enabled": enabled})
 
 
 @app.route('/activity', methods=['GET'])
@@ -953,6 +1062,96 @@ def hud_events():
             unregister_subscriber(q)
 
     return Response(generate(), mimetype='text/event-stream')
+
+
+
+# ==============================================================================
+# MEDIA NOW-PLAYING BRIDGE (Windows GSMTC -> /hud_events "media")
+# ==============================================================================
+# Lightweight poller for the minimized pill's Now Playing slot. Runs only while
+# at least one /hud_events subscriber is connected; emits on change and also on
+# 0->>=1 subscriber transitions so an already-playing track appears immediately.
+_media_watch_lock = threading.Lock()
+_media_watch_started = False
+
+
+def _media_signature(payload: Optional[dict[str, Any]]) -> tuple[str, str, bool]:
+    if not payload:
+        return ("", "", False)
+    return (
+        str(payload.get("title") or "").strip(),
+        str(payload.get("artist") or "").strip(),
+        bool(payload.get("playing")),
+    )
+
+
+def _normalize_media_payload(payload: Optional[dict[str, Any]]) -> dict[str, Any]:
+    if payload:
+        return {
+            "title": str(payload.get("title") or ""),
+            "artist": str(payload.get("artist") or ""),
+            "playing": bool(payload.get("playing")),
+            "app": str(payload.get("app") or ""),
+        }
+    return {"title": "", "artist": "", "playing": False}
+
+
+def _start_media_watch() -> None:
+    global _media_watch_started
+    with _media_watch_lock:
+        if _media_watch_started:
+            return
+        _media_watch_started = True
+
+    def _loop() -> None:
+        last_sig: Optional[tuple[str, str, bool]] = None
+        last_subscribers = 0
+        while True:
+            try:
+                subs = int(subscriber_count())
+                if subs <= 0:
+                    # No HUD listeners: don't poll media sessions; reset so the
+                    # next connected client gets a fresh state.
+                    last_sig = None
+                    last_subscribers = 0
+                    time.sleep(3.0)
+                    continue
+
+                # Re-emit current state on first poll after a 0->>=1 transition
+                # (client connected/reloaded while media was already playing).
+                force_emit = last_subscribers <= 0
+                last_subscribers = subs
+
+                current = _normalize_media_payload(pill_media_service.get_now_playing())
+                sig = _media_signature(current)
+                if force_emit or sig != last_sig:
+                    last_sig = sig
+                    publish_hud_event("media", current)
+            except Exception:
+                # Never let media polling impact the server.
+                pass
+            time.sleep(3.0)
+
+    threading.Thread(target=_loop, daemon=True, name="leo-media-watch").start()
+
+
+_start_media_watch()
+
+@app.route('/api/media', methods=['GET'])
+def api_media():
+    """Return current Windows media playback state for pill hydration."""
+    try:
+        payload = pill_media_service.get_now_playing()
+    except Exception:
+        payload = None
+    if not payload:
+        payload = {"title": "", "artist": "", "playing": False}
+    return jsonify({
+        "title": str(payload.get("title") or ""),
+        "artist": str(payload.get("artist") or ""),
+        "playing": bool(payload.get("playing")),
+        "app": str(payload.get("app") or ""),
+    })
 
 
 @app.route('/resize_hud', methods=['POST'])

@@ -263,6 +263,11 @@ def main() -> None:
     # DI-6: single reminder scheduler daemon (recovers overdue on boot).
     server_service.productivity_service.start_scheduler()
 
+    # Island HUD Phase 1: deadline countdown watcher + clipboard ring capture.
+    # Started here (not at import) so tests and headless runs stay side-effect free.
+    server_service.deadline_service.start_watcher()
+    server_service.clipboard_service.start_monitor()
+
     # ========================================================================
     # STAGE 2A: TAURI SHELL MODE
     # ------------------------------------------------------------------------

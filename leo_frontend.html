@@ -254,12 +254,13 @@
            COLLAPSED PILL — STATE INDICATOR
            ============================== */
         .pill-indicator {
+            position: relative;
             display: flex;
             align-items: center;
-            justify-content: space-between;
+            justify-content: center;
             width: 100%;
             height: 100%;
-            padding: 0 16px;
+            padding: 0 12px;
             box-sizing: border-box;
             background: #000000;
             cursor: pointer;
@@ -273,10 +274,17 @@
         }
 
         .pill-left {
+            position: absolute;
+            left: 12px;
+            top: 50%;
+            transform: translateY(-50%);
             display: flex;
             align-items: center;
             gap: 8px;
             flex: none;
+            min-width: 14px;
+            min-height: 20px;
+            z-index: 2;
             -webkit-app-region: drag;
             cursor: grab;
         }
@@ -311,9 +319,14 @@
             display: flex;
             align-items: center;
             gap: 6px;
-            flex: 1;
+            flex: 0 1 auto;
             justify-content: center;
+            width: 100%;
+            max-width: calc(100% - 24px);
+            margin: 0 auto;
             pointer-events: none;
+            position: relative;
+            z-index: 1;
         }
 
         .pill-dot {
@@ -344,56 +357,17 @@
         }
 
         .pill-right {
+            position: absolute;
+            right: 12px;
+            top: 50%;
+            transform: translateY(-50%);
             display: flex;
             align-items: center;
             flex: none;
             pointer-events: none;
+            min-width: 0;
+            z-index: 2;
         }
-
-        /* Mothership Control Panel trigger (gear). Sits inside the pill's
-           right edge; re-enables pointer events on itself only so the pill's
-           drag/click surface is untouched everywhere else. */
-        .pill-gear {
-            flex: none;
-            width: 22px;
-            height: 22px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 0;
-            margin: 0 0 0 -2px;
-            color: var(--text-3);
-            background: transparent;
-            border: none;
-            border-radius: 50%;
-            cursor: pointer;
-            pointer-events: auto;
-            transition: color 0.15s ease, background 0.15s ease;
-        }
-        .pill-gear svg { width: 13px; height: 13px; }
-        .pill-gear:hover { color: #f2f4f8; background: rgba(255, 255, 255, 0.09); }
-
-        /* Workspace trigger (chat/window). Same footprint as the gear so the
-           220x38 pill keeps its status text unclipped. */
-        .pill-workspace {
-            flex: none;
-            width: 22px;
-            height: 22px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 0;
-            margin: 0 -2px 0 0;
-            color: var(--text-3);
-            background: transparent;
-            border: none;
-            border-radius: 50%;
-            cursor: pointer;
-            pointer-events: auto;
-            transition: color 0.15s ease, background 0.15s ease;
-        }
-        .pill-workspace svg { width: 13px; height: 13px; }
-        .pill-workspace:hover { color: #f2f4f8; background: rgba(255, 255, 255, 0.09); }
 
         /* Resting accent height is quieter; it grows a touch when active. */
         .hud-card[data-state="listening"] .pill-accent,
@@ -425,35 +399,122 @@
            No window resize; pure content swap.
            ============================================================ */
 
+        /* Priority display slots (P2 notification, P3 media, P4 idle carousel) */
+        .pill-center { overflow: hidden; min-width: 0; max-width: 100%; }
+        .pill-notify, .pill-media, .pill-carousel { display: none; align-items: center; min-width: 0; max-width: 100%; height: 22px; }
+        .pill-notify { gap: 5px; padding: 2px 6px; border-radius: 6px; background: rgba(245,158,11,0.06); box-shadow: inset 0 0 0 1px rgba(245,158,11,0.18), 0 0 10px rgba(245,158,11,0.08); color: #fbbf24; animation: pillNotifyGlow 1.8s ease-in-out infinite; }
+        .pill-notify.kind-reminder { color: #fbbf24; background: rgba(245,158,11,0.06); box-shadow: inset 0 0 0 1px rgba(245,158,11,0.18), 0 0 10px rgba(245,158,11,0.08); }
+        .pill-notify.kind-alert { color: #f87171; background: rgba(248,113,113,0.07); box-shadow: inset 0 0 0 1px rgba(248,113,113,0.2), 0 0 10px rgba(248,113,113,0.1); animation-name: pillAlertGlow; }
+        .pill-notify.kind-info { color: #67e8f9; background: rgba(103,232,249,0.06); box-shadow: inset 0 0 0 1px rgba(103,232,249,0.18), 0 0 10px rgba(103,232,249,0.08); animation-name: pillInfoGlow; }
+        .pill-notify-icon { flex: none; width: 11px; height: 11px; display: flex; align-items: center; justify-content: center; }
+        .pill-notify-icon svg { width: 11px; height: 11px; display: block; }
+        .pill-notify-track, .pill-media-track { min-width: 0; overflow: hidden; flex: 1; mask-image: linear-gradient(90deg, transparent 0, #000 4px, #000 calc(100% - 4px), transparent 100%); -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 4px, #000 calc(100% - 4px), transparent 100%); }
+        .pill-notify-text, .pill-media-text { display: inline-block; padding-left: 2px; font-family: var(--font-body); font-size: 9px; font-weight: 500; letter-spacing: 0.02em; white-space: nowrap; color: #f3f4f6; }
+        .pill-notify-text.is-marquee, .pill-media-text.is-marquee { padding-right: 18px; animation: pillMarquee 9s linear infinite; }
+        @keyframes pillMarquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+        @keyframes pillNotifyGlow { 0%,100% { box-shadow: inset 0 0 0 1px rgba(245,158,11,0.18), 0 0 8px rgba(245,158,11,0.06); } 50% { box-shadow: inset 0 0 0 1px rgba(245,158,11,0.28), 0 0 14px rgba(245,158,11,0.14); } }
+        @keyframes pillAlertGlow { 0%,100% { box-shadow: inset 0 0 0 1px rgba(248,113,113,0.2), 0 0 8px rgba(248,113,113,0.06); } 50% { box-shadow: inset 0 0 0 1px rgba(248,113,113,0.35), 0 0 14px rgba(248,113,113,0.16); } }
+        @keyframes pillInfoGlow { 0%,100% { box-shadow: inset 0 0 0 1px rgba(103,232,249,0.18), 0 0 8px rgba(103,232,249,0.06); } 50% { box-shadow: inset 0 0 0 1px rgba(103,232,249,0.3), 0 0 14px rgba(103,232,249,0.14); } }
+        .pill-media { gap: 6px; }
+        .pill-eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; flex: none; }
+        .pill-eq i { display: block; width: 2px; height: 4px; border-radius: 1px; background: #34d399; opacity: 0.9; transform-origin: bottom; animation: pillEq 0.9s ease-in-out infinite; }
+        .pill-eq i:nth-child(2) { animation-delay: .15s; }
+        .pill-eq i:nth-child(3) { animation-delay: .3s; }
+        .pill-eq i:nth-child(4) { animation-delay: .45s; }
+        .pill-media.is-paused .pill-eq i { animation-play-state: paused; height: 3px; opacity: 0.45; }
+        .pill-media-text { color: #d7fbe9; }
+        @keyframes pillEq { 0%,100% { height: 3px; opacity: 0.45; } 50% { height: 14px; opacity: 1; } }
+        .pill-carousel { position: relative; width: 100%; min-width: 120px; height: 28px; justify-content: center; pointer-events: auto; cursor: pointer; }
+        .pill-slide { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; opacity: 0; transform: translateY(4px); transition: opacity .28s ease, transform .28s ease; pointer-events: none; white-space: nowrap; }
+        .pill-slide.is-active { opacity: 1; transform: translateY(0); }
+        /* Buddy character (replaces system pulse) */
+        .pill-buddy { display: inline-flex; align-items: center; gap: 8px; background: transparent; border: none; padding: 0 2px; margin: 0; color: inherit; cursor: pointer; pointer-events: auto; -webkit-app-region: no-drag; max-width: 100%; }
+        .pill-buddy:focus-visible { outline: 1px solid rgba(88,153,255,0.6); outline-offset: 2px; border-radius: 6px; }
+        .pill-buddy-svg { display: block; width: 28px; height: 28px; flex: none; overflow: visible; }
+        .pill-buddy-label { font-family: var(--font-body); font-size: 9px; font-weight: 500; color: #cfd8e6; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 96px; }
+        .buddy-float { transform-origin: 16px 18px; animation: buddyFloat 2.8s ease-in-out infinite; }
+        .buddy-face { transform-origin: 16px 12px; animation: buddyLook 6s ease-in-out infinite; }
+        .buddy-eye-open { transform-origin: center; transform-box: fill-box; animation: buddyBlink 4.6s ease-in-out infinite; }
+        .buddy-eye-r .buddy-eye-open { animation-delay: 0.08s; }
+        .buddy-eye-happy { opacity: 0; }
+        .buddy-antenna { filter: drop-shadow(0 0 2px rgba(88,153,255,0.9)); animation: buddyAntenna 2.2s ease-in-out infinite; }
+        .buddy-arm-l { transform-origin: 10px 22.5px; }
+        .buddy-arm-r { transform-origin: 22px 22.5px; }
+        /* reaction state */
+        .pill-buddy.is-reacting .buddy-float { animation: buddyBounce 0.9s cubic-bezier(.2,.8,.2,1) 1; }
+        .pill-buddy.is-reacting .buddy-arm-r { animation: buddyWave 0.45s ease-in-out 2; }
+        .pill-buddy.is-reacting .buddy-eye-open { opacity: 0; animation: none; }
+        .pill-buddy.is-reacting .buddy-eye-happy { opacity: 1; }
+        .pill-buddy.is-reacting .buddy-antenna { filter: drop-shadow(0 0 4px rgba(88,153,255,1)); }
+        @keyframes buddyFloat { 0%,100% { transform: translateY(0px); } 50% { transform: translateY(-1.4px); } }
+        @keyframes buddyBlink { 0%,46%,50%,96%,100% { transform: scaleY(1); opacity: 1; } 48%,98% { transform: scaleY(0.1); opacity: 0.7; } }
+        @keyframes buddyLook { 0%,30%,100% { transform: translateX(0px); } 35%,45% { transform: translateX(0.7px); } 55%,65% { transform: translateX(-0.7px); } 70% { transform: translateX(0px); } }
+        @keyframes buddyAntenna { 0%,100% { opacity: 0.75; } 50% { opacity: 1; } }
+        @keyframes buddyBounce { 0% { transform: translateY(0) scale(1); } 20% { transform: translateY(-2.2px) scale(1.04); } 45% { transform: translateY(0) scale(0.98); } 65% { transform: translateY(-1px) scale(1.02); } 100% { transform: translateY(0) scale(1); } }
+        @keyframes buddyWave { 0%,100% { transform: rotate(0deg); } 25% { transform: rotate(-28deg); } 75% { transform: rotate(10deg); } }
+
+        .pill-slide-label { font-family: var(--font-display); font-size: 7px; font-weight: 700; letter-spacing: 0.08em; color: var(--text-3); }
+        .pill-slide-val { font-family: var(--font-display); font-size: 8px; font-weight: 600; letter-spacing: 0.02em; color: #d8dde6; min-width: 16px; font-variant-numeric: tabular-nums; }
+        .pill-slide-sep { width: 1px; height: 10px; background: rgba(255,255,255,0.1); flex: none; margin: 0 1px; }
+        .pill-mini-bar { width: 16px; height: 3px; border-radius: 2px; background: rgba(255,255,255,0.08); overflow: hidden; flex: none; }
+        .pill-mini-bar > i { display: block; height: 100%; width: 0%; border-radius: 2px; background: linear-gradient(90deg, #5eead4, #22d3ee); transition: width .4s ease; }
+        .pill-task-dot { width: 5px; height: 5px; border-radius: 50%; background: #34d399; box-shadow: 0 0 8px rgba(52,211,153,0.55); flex: none; }
+        .pill-task-dot.has-pending { background: #fbbf24; box-shadow: 0 0 8px rgba(251,191,36,0.55); }
+        .pill-task-text { font-family: var(--font-body); font-size: 9px; font-weight: 500; color: #dbe2ee; overflow: hidden; text-overflow: ellipsis; max-width: 132px; }
+        .pill-deadline { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
+        .pill-deadline svg { width: 10px; height: 10px; flex: none; color: #a5b4fc; }
+        .pill-deadline-text { font-family: var(--font-body); font-size: 9px; font-weight: 500; color: #dbe2ee; overflow: hidden; text-overflow: ellipsis; max-width: 148px; }
+        .pill-deadline.is-soon svg, .pill-deadline.is-soon .pill-deadline-text { color: #fbbf24; }
+        .pill-deadline.is-overdue svg, .pill-deadline.is-overdue .pill-deadline-text { color: #f87171; }
+        .pill-privacy { display: none; align-items: center; justify-content: center; width: 11px; height: 11px; flex: none; color: #fbbf24; }
+        .pill-privacy svg { width: 10px; height: 10px; display: block; }
+        .hud-card.privacy-on .pill-privacy { display: inline-flex; }
+        .hud-card.privacy-on .pill-accent { background: #fbbf24; }
+        .pill-core-breath { width: 5px; height: 5px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 8px rgba(20,184,166,0.7); flex: none; animation: pillCoreBreath 2.8s ease-in-out infinite; }
+        @keyframes pillCoreBreath { 0%,100% { transform: scale(0.85); opacity: .45; box-shadow: 0 0 4px rgba(20,184,166,0.35); } 50% { transform: scale(1.25); opacity: 1; box-shadow: 0 0 10px rgba(20,184,166,0.75); } }
+        .hud-card.pill-mode-notify .pill-notify { display: inline-flex; }
+        .hud-card.pill-mode-media .pill-media { display: inline-flex; }
+        .hud-card.pill-mode-idle .pill-carousel { display: flex; }
+        .hud-card[data-state="standby"].pill-mode-notify .pill-carousel,
+        .hud-card[data-state="standby"].pill-mode-media .pill-carousel { display: none; }
+
+        /* P1 wins: voice states always take over */
+        .hud-card[data-state="listening"] .pill-notify,
+        .hud-card[data-state="listening"] .pill-media,
+        .hud-card[data-state="listening"] .pill-carousel,
+        .hud-card[data-state="thinking"] .pill-notify,
+        .hud-card[data-state="thinking"] .pill-media,
+        .hud-card[data-state="thinking"] .pill-carousel,
+        .hud-card[data-state="speaking"] .pill-notify,
+        .hud-card[data-state="speaking"] .pill-media,
+        .hud-card[data-state="speaking"] .pill-carousel { display: none !important; }
+
         .pill-clock {
-            display: none;
+            display: inline-flex;
             align-items: baseline;
-            gap: 7px;
+            gap: 6px;
             line-height: 1;
             pointer-events: none;
             white-space: nowrap;
         }
-
         .pill-clock-time {
             font-family: var(--font-display);
-            font-size: 15px;
+            font-size: 13px;
             font-weight: 600;
-            letter-spacing: 0.06em;
+            letter-spacing: 0.05em;
             color: var(--text-1);
-            font-variant-numeric: tabular-nums; /* no width jitter between seconds */
+            font-variant-numeric: tabular-nums;
         }
-
         .pill-clock-date {
             font-family: var(--font-body);
-            font-size: 9px;
+            font-size: 8.5px;
             font-weight: 500;
-            letter-spacing: 0.10em;
+            letter-spacing: 0.08em;
             text-transform: uppercase;
             color: var(--text-3);
         }
 
-        /* Idle: clock visible; branding, dot, label and waveform hidden. */
-        .hud-card[data-state="standby"] .pill-clock { display: flex; }
+        /* Idle: hide voice-state chrome (brand/dot/label/wave) to make room for carousel */
         .hud-card[data-state="standby"] .pill-brand,
         .hud-card[data-state="standby"] .pill-dot,
         .hud-card[data-state="standby"] .pill-state-text { display: none; }
@@ -1383,6 +1444,208 @@
             padding: 2px;
         }
 
+        /* ==============================
+           ISLAND HUD PHASE 1 (deadlines / clipboard / privacy)
+           ============================== */
+        .dl-scroll, .cb-scroll {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            padding: 14px 20px 16px;
+            position: relative;
+        }
+
+        .dl-inner, .cb-inner { display: flex; flex-direction: column; gap: 8px; }
+
+        .dl-form, .cb-form { display: flex; gap: 6px; }
+
+        .dl-form input, .cb-form input {
+            flex: 1;
+            min-width: 0;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 9px;
+            padding: 7px 10px;
+            font-family: inherit;
+            font-size: 11.5px;
+            color: var(--text-1);
+            outline: none;
+        }
+
+        .dl-form input::placeholder, .cb-form input::placeholder { color: var(--text-3); }
+        .dl-form input:focus, .cb-form input:focus { border-color: var(--line-2); }
+
+        .dl-list, .dl-done-list, .cb-list, .cb-pinned {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+
+        .dl-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.02);
+            border-radius: 10px;
+            padding: 8px 10px;
+            font-size: 11.5px;
+            color: var(--text-2);
+        }
+
+        .dl-item.is-completed { opacity: 0.55; }
+        .dl-item.is-overdue { border-color: rgba(248, 113, 113, 0.45); }
+
+        .dl-tag {
+            font-size: 9px;
+            font-weight: 600;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: #a5b4fc;
+            background: rgba(165, 180, 252, 0.1);
+            border: 1px solid rgba(165, 180, 252, 0.22);
+            border-radius: 5px;
+            padding: 2px 5px;
+            flex: none;
+        }
+
+        .dl-count {
+            font-size: 10.5px;
+            font-variant-numeric: tabular-nums;
+            color: var(--text-2);
+            flex: none;
+        }
+
+        .dl-count.is-soon { color: #fbbf24; }
+        .dl-count.is-overdue { color: #f87171; }
+
+        .dl-next {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            border: 1px solid rgba(165, 180, 252, 0.28);
+            background: linear-gradient(180deg, rgba(165, 180, 252, 0.08), rgba(165, 180, 252, 0.02));
+            border-radius: 12px;
+            padding: 10px 12px;
+        }
+
+        .dl-next-title {
+            flex: 1;
+            min-width: 0;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--text-1);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .dl-next-count {
+            font-family: var(--font-display);
+            font-size: 12px;
+            font-weight: 700;
+            color: #c7d2fe;
+            font-variant-numeric: tabular-nums;
+            flex: none;
+        }
+
+        .dl-next-count.is-soon { color: #fbbf24; }
+        .dl-next-count.is-overdue { color: #f87171; }
+        .dl-next-empty { font-size: 11.5px; color: var(--text-3); font-style: italic; }
+
+        .cb-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.02);
+            border-radius: 10px;
+            padding: 8px 10px;
+        }
+
+        .cb-body { flex: 1; min-width: 0; }
+
+        .cb-content {
+            font-size: 11px;
+            color: var(--text-2);
+            font-family: var(--font-body);
+            white-space: pre-wrap;
+            word-break: break-word;
+            max-height: 54px;
+            overflow: hidden;
+        }
+
+        .cb-meta { font-size: 9.5px; color: var(--text-3); margin-top: 3px; font-variant-numeric: tabular-nums; }
+
+        .cb-actions { display: flex; gap: 2px; flex: none; }
+
+        .cb-btn {
+            appearance: none;
+            border: none;
+            background: transparent;
+            color: var(--text-3);
+            cursor: pointer;
+            font-size: 11px;
+            line-height: 1;
+            padding: 4px 5px;
+            border-radius: 5px;
+        }
+
+        .cb-btn:hover { color: var(--text-1); background: rgba(255, 255, 255, 0.06); }
+        .cb-btn.is-pinned { color: #fbbf24; }
+        .cb-btn.cb-del:hover { color: #fca5a5; background: rgba(248, 113, 113, 0.08); }
+
+        .cb-controls { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+
+        .cb-privacy-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.02);
+            border-radius: 10px;
+            padding: 9px 11px;
+            font-size: 11.5px;
+            color: var(--text-2);
+        }
+
+        .cb-privacy-hint { font-size: 10px; color: var(--text-3); margin-top: 2px; }
+
+        .privacy-switch {
+            appearance: none;
+            border: 1px solid var(--line-2);
+            background: rgba(255, 255, 255, 0.05);
+            width: 34px;
+            height: 18px;
+            border-radius: 9px;
+            position: relative;
+            cursor: pointer;
+            flex: none;
+            padding: 0;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+
+        .privacy-switch::after {
+            content: '';
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #9ca3af;
+            transition: transform 0.15s ease, background-color 0.15s ease;
+        }
+
+        .privacy-switch[aria-checked="true"] { background: rgba(251, 191, 36, 0.22); border-color: rgba(251, 191, 36, 0.55); }
+        .privacy-switch[aria-checked="true"]::after { transform: translateX(16px); background: #fbbf24; }
+
+        .btn-ghost.is-active {
+            color: #fbbf24;
+            border-color: rgba(251, 191, 36, 0.45);
+            background: rgba(251, 191, 36, 0.08);
+        }
+
         .pd-done-toggle { display: flex; }
 
         .pd-act-head { display: flex; align-items: center; justify-content: space-between; }
@@ -2042,37 +2305,104 @@
             <div class="pill-left" title="Drag to reposition">
                 <span class="pill-accent"></span>
                 <span class="pill-brand">L.E.O.</span>
+                <span class="pill-privacy" id="pill-privacy" title="Privacy mode on" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/></svg>
+                </span>
             </div>
-            <div class="pill-center">
+            <div class="pill-center" id="pill-center">
                 <span class="pill-dot"></span>
                 <span class="pill-state-text" id="hud-status-text">STANDBY</span>
-                <!-- DI-1: idle-only digital clock (hidden in active states) -->
-                <span class="pill-clock" id="pill-clock" aria-hidden="true">
-                    <span class="pill-clock-time" id="pill-clock-time">--:--</span>
-                    <span class="pill-clock-date" id="pill-clock-date"></span>
-                </span>
+
+                <!-- Priority 2: transient notification / reminder / alert ticker -->
+                <div class="pill-notify" id="pill-notify" aria-hidden="true">
+                    <span class="pill-notify-icon" id="pill-notify-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 18H4L12 3Z"/><path d="M12 9v3"/><circle cx="12" cy="14.5" r=".7" fill="currentColor" stroke="none"/></svg>
+                    </span>
+                    <span class="pill-notify-track"><span class="pill-notify-text" id="pill-notify-text"></span></span>
+                </div>
+
+                <!-- Priority 3: now playing (4-bar EQ + marquee) -->
+                <div class="pill-media" id="pill-media" aria-hidden="true">
+                    <span class="pill-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                    <span class="pill-media-track"><span class="pill-media-text" id="pill-media-text"></span></span>
+                </div>
+
+                <!-- Priority 4: ambient idle carousel (replaces static clock) -->
+                <div class="pill-carousel" id="pill-carousel" aria-hidden="true" title="Click to cycle">
+                    <div class="pill-slide is-active" data-slide="buddy">
+                        <button class="pill-buddy" id="pill-buddy" type="button" aria-label="Leo companion" title="Hey!">
+                            <svg class="pill-buddy-svg" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true" focusable="false">
+                                <defs>
+                                    <linearGradient id="buddyBodyG" x1="0" y1="0" x2="0" y2="1">
+                                        <stop offset="0%" stop-color="#3a3f4a"/>
+                                        <stop offset="100%" stop-color="#1a1d24"/>
+                                    </linearGradient>
+                                    <linearGradient id="buddyHeadG" x1="0" y1="0" x2="0.3" y2="1">
+                                        <stop offset="0%" stop-color="#4a5260"/>
+                                        <stop offset="100%" stop-color="#232730"/>
+                                    </linearGradient>
+                                    <filter id="buddyGlow" x="-40%" y="-40%" width="180%" height="180%">
+                                        <feGaussianBlur stdDeviation="0.8" result="b"/>
+                                        <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                                    </filter>
+                                </defs>
+                                <g class="buddy-float">
+                                    <g class="buddy-body-group">
+                                        <rect class="buddy-body" x="10" y="20" width="12" height="8" rx="2.5" fill="url(#buddyBodyG)" stroke="#5a6272" stroke-width="0.6"/>
+                                        <rect x="14.5" y="18.2" width="3" height="2.2" rx="0.8" fill="#3a3f4a"/>
+                                        <g class="buddy-head-group">
+                                            <rect class="buddy-head" x="7" y="6.5" width="18" height="13" rx="5" fill="url(#buddyHeadG)" stroke="#6a7383" stroke-width="0.7"/>
+                                            <rect x="8.8" y="9.2" width="14.4" height="7.2" rx="3.2" fill="#0c1018" stroke="#2a3140" stroke-width="0.5"/>
+                                            <g class="buddy-face" filter="url(#buddyGlow)">
+                                                <g class="buddy-eye buddy-eye-l">
+                                                    <rect class="buddy-eye-open" x="11.2" y="11.2" width="2.8" height="2.2" rx="1.1" fill="#5899ff"/>
+                                                    <path class="buddy-eye-happy" d="M11 12.8 Q12.6 10.8 14.2 12.8" fill="none" stroke="#5899ff" stroke-width="0.9" stroke-linecap="round"/>
+                                                </g>
+                                                <g class="buddy-eye buddy-eye-r">
+                                                    <rect class="buddy-eye-open" x="18" y="11.2" width="2.8" height="2.2" rx="1.1" fill="#5899ff"/>
+                                                    <path class="buddy-eye-happy" d="M17.8 12.8 Q19.4 10.8 21 12.8" fill="none" stroke="#5899ff" stroke-width="0.9" stroke-linecap="round"/>
+                                                </g>
+                                            </g>
+                                            <line x1="16" y1="6.5" x2="16" y2="3.5" stroke="#7b8495" stroke-width="0.8" stroke-linecap="round"/>
+                                            <circle class="buddy-antenna" cx="16" cy="2.8" r="1.2" fill="#5899ff"/>
+                                        </g>
+                                        <g class="buddy-arm buddy-arm-l">
+                                            <path d="M10 22.5 L6.5 24.5" stroke="#6a7383" stroke-width="1.2" stroke-linecap="round"/>
+                                            <circle cx="6.2" cy="24.8" r="1" fill="#4a5260" stroke="#6a7383" stroke-width="0.4"/>
+                                        </g>
+                                        <g class="buddy-arm buddy-arm-r">
+                                            <path d="M22 22.5 L25.5 24.5" stroke="#6a7383" stroke-width="1.2" stroke-linecap="round"/>
+                                            <circle cx="25.8" cy="24.8" r="1" fill="#4a5260" stroke="#6a7383" stroke-width="0.4"/>
+                                        </g>
+                                    </g>
+                                </g>
+                            </svg>
+                            <span class="pill-buddy-label" id="pill-buddy-label">L.E.O.</span>
+                        </button>
+                    </div>
+                    <div class="pill-slide" data-slide="tasks">
+                        <span class="pill-task-dot" id="pill-task-dot" aria-hidden="true"></span>
+                        <span class="pill-task-text" id="pill-task-text">No pending tasks</span>
+                    </div>
+                    <div class="pill-slide" data-slide="deadline">
+                        <span class="pill-deadline" id="pill-deadline">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M5 3.5 3 5.5M19 3.5 21 5.5"/></svg>
+                            <span class="pill-deadline-text" id="pill-deadline-text">No deadlines</span>
+                        </span>
+                    </div>
+                    <div class="pill-slide" data-slide="clock">
+                        <span class="pill-core-breath" aria-hidden="true"></span>
+                        <span class="pill-clock" id="pill-clock">
+                            <span class="pill-clock-time" id="pill-clock-time">--:--</span>
+                            <span class="pill-clock-date" id="pill-clock-date"></span>
+                        </span>
+                    </div>
+                </div>
             </div>
             <div class="pill-right">
                 <span class="pill-wave" id="pill-wave">
                     <i></i><i></i><i></i><i></i><i></i>
                 </span>
-                <!-- Mothership Control Panel trigger: opens Window 2 without
-                     expanding or dragging the pill itself. -->
-                <button class="pill-gear" id="pill-gear" title="Mothership Control Panel" aria-label="Open Mothership Control Panel">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <circle cx="12" cy="12" r="3"/>
-                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
-                    </svg>
-                </button>
-                <!-- Full-screen Workspace trigger: one click, same fleet intent
-                     as the Control Panel's Workspace button. -->
-                <button class="pill-workspace" id="pill-workspace" title="Open Workspace" aria-label="Open Workspace">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/>
-                        <path d="M3.5 8.5h17"/>
-                        <path d="M7 12.5h6M7 15.5h9"/>
-                    </svg>
-                </button>
             </div>
         </div>
 
@@ -2092,7 +2422,22 @@
                         <span id="status-pill-text">STANDBY</span>
                     </span>
                 </div>
-                <div class="topbar-right">
+                                <div class="topbar-right">
+                    <button class="btn-ghost" id="btn-open-workspace" title="Open Workspace window">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/>
+                            <path d="M3.5 8.5h17"/>
+                            <path d="M7 12.5h6M7 15.5h9"/>
+                        </svg>
+                        <span class="btn-ghost-label">Workspace</span>
+                    </button>
+                    <button class="btn-ghost" id="btn-open-control-panel" title="Open Control Panel window">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="12" cy="12" r="3"/>
+                            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+                        </svg>
+                        <span class="btn-ghost-label">Control Panel</span>
+                    </button>
                     <button class="btn-ghost" id="btn-screen-vision" title="Capture the screen and analyze it with Gemini">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/>
@@ -2100,8 +2445,17 @@
                         </svg>
                         <span class="btn-ghost-label">Analyze Screen</span>
                     </button>
-                    <span class="topbar-hint"><kbd>F12</kbd> Talk · Interrupt</span>
-                    <button class="btn-icon" id="btn-toggle-hud" title="Collapse to floating widget — F8">
+                    <button class="btn-ghost" id="btn-privacy" title="Privacy mode — pause clipboard capture and screen analysis" aria-pressed="false">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M3 3l18 18"/>
+                            <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/>
+                            <path d="M9.9 5.2A9.8 9.8 0 0 1 12 5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3.3 4.1"/>
+                            <path d="M6.1 6.7A17 17 0 0 0 2.5 11.5S6 18 12 18a9.6 9.6 0 0 0 3.1-.5"/>
+                        </svg>
+                        <span class="btn-ghost-label">Privacy</span>
+                    </button>
+                    <span class="topbar-hint"><kbd>F12</kbd> Talk / Interrupt</span>
+                    <button class="btn-icon" id="btn-toggle-hud" title="Collapse to floating widget (F8)">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="m9 9-4 4 4 4"/>
                             <path d="m15 9 4 4-4 4"/>
@@ -2126,6 +2480,18 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <rect x="3.5" y="5" width="17" height="16" rx="3"/>
                         <path d="M8 3v4M16 3v4M3.5 11h17M8.5 15.5l2 2 4-4.5"/>
+                    </svg>
+                </button>
+                <button class="nav-item" data-view="deadlines" title="Deadlines" aria-label="Deadlines" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="13" r="8"/>
+                        <path d="M12 9v4l2.5 1.5M5 3.5 3 5.5M19 3.5 21 5.5"/>
+                    </svg>
+                </button>
+                <button class="nav-item" data-view="clipboard" title="Clipboard" aria-label="Clipboard" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="6" y="4" width="12" height="17" rx="2"/>
+                        <path d="M9 4V3h6v1M9 9h6M9 12.5h6M9 16h4"/>
                     </svg>
                 </button>
                 <button class="nav-item" data-view="focus" title="Focus" aria-label="Focus" aria-pressed="false">
@@ -2327,6 +2693,59 @@
                             <div class="pd-done-list" id="pd-done-list" hidden></div>
                         </div>
                         <div class="qa-toast" id="pd-toast" role="status" aria-live="polite" hidden></div>
+                    </div>
+                </section>
+
+                <!-- Island HUD Phase 1 view: DEADLINES (countdowns) -->
+                <section class="dash-view" data-view="deadlines" id="view-deadlines" hidden>
+                    <div class="dl-scroll">
+                        <div class="dl-inner">
+                            <div class="pd-section-label">Next up</div>
+                            <div class="dl-next" id="dl-next"></div>
+
+                            <div class="pd-section-label">Add deadline</div>
+                            <form class="dl-form" id="dl-form">
+                                <input type="text" id="dl-input" placeholder="e.g. DBMS lab tomorrow 5pm #lab" maxlength="200" autocomplete="off">
+                                <button type="submit" class="fx-btn fx-btn-primary" id="dl-add">Add</button>
+                            </form>
+                            <div class="dl-list" id="dl-list"></div>
+                            <div class="pd-done-toggle" id="dl-done-toggle" hidden>
+                                <button class="fx-btn fx-btn-ghost" id="dl-done-btn">Show completed</button>
+                            </div>
+                            <div class="dl-done-list" id="dl-done-list" hidden></div>
+                        </div>
+                        <div class="qa-toast" id="dl-toast" role="status" aria-live="polite" hidden></div>
+                    </div>
+                </section>
+
+                <!-- Island HUD Phase 1 view: CLIPBOARD (ring + pinned + privacy) -->
+                <section class="dash-view" data-view="clipboard" id="view-clipboard" hidden>
+                    <div class="cb-scroll">
+                        <div class="cb-inner">
+                            <div class="pd-section-label">Pinned snippets</div>
+                            <div class="cb-pinned" id="cb-pinned"></div>
+                            <form class="cb-form" id="cb-form">
+                                <input type="text" id="cb-input" placeholder="Save a snippet…" maxlength="20000" autocomplete="off">
+                                <button type="submit" class="fx-btn fx-btn-primary" id="cb-save">Save</button>
+                            </form>
+
+                            <div class="pd-section-label">Recent copies</div>
+                            <div class="cb-list" id="cb-list"></div>
+
+                            <div class="cb-controls">
+                                <button class="fx-btn fx-btn-ghost" id="cb-pause">Pause capture</button>
+                                <button class="fx-btn fx-btn-ghost" id="cb-clear">Clear history</button>
+                            </div>
+
+                            <div class="cb-privacy-row">
+                                <div>
+                                    <div>Privacy mode</div>
+                                    <div class="cb-privacy-hint">Pauses clipboard capture and screen analysis (Viva / screen-share).</div>
+                                </div>
+                                <button class="privacy-switch" id="cb-privacy" role="switch" aria-checked="false" aria-label="Privacy mode" type="button"></button>
+                            </div>
+                        </div>
+                        <div class="qa-toast" id="cb-toast" role="status" aria-live="polite" hidden></div>
                     </div>
                 </section>
 
@@ -2533,43 +2952,37 @@
             /* DI-1: pause/resume background work on state changes. */
             updateClockVisibility();
             updateWaveformAnimation();
+            refreshPillPriority();
         }
 
         /* ==============================
-           MOTHERSHIP CONTROL PANEL TRIGGER
-           The gear opens Window 2 via the fleet endpoint (backend publishes
-           open_control_panel on /hud_events; the Tauri shell applies it).
-           stopPropagation keeps the pill's click-to-expand untouched.
+           EXPANDED TOPBAR: Workspace + Control Panel actions
+           Moved out of the minimized 220x38 pill to free center space.
+           stopPropagation prevents accidental collapse/drag side effects.
            ============================== */
-        const pillGear = document.getElementById('pill-gear');
-        if (pillGear) {
-            pillGear.addEventListener('click', async (e) => {
+        async function openFleetAction(action) {
+            try {
+                await fetch('/api/control/fleet', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action })
+                });
+            } catch (err) { /* shell may be absent (pywebview mode) ? silent no-op */ }
+        }
+        const btnOpenWorkspace = document.getElementById('btn-open-workspace');
+        if (btnOpenWorkspace) {
+            btnOpenWorkspace.addEventListener('click', async (e) => {
                 e.stopPropagation();
                 e.preventDefault();
-                try {
-                    await fetch('/api/control/fleet', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ action: 'open_control_panel' })
-                    });
-                } catch (err) { /* shell may be absent (pywebview mode) — silent no-op */ }
+                await openFleetAction('open_chat_workspace');
             });
         }
-
-        /* Workspace trigger: one click opens Window 3 via the same fleet
-           endpoint; stopPropagation keeps click-to-expand/drag untouched. */
-        const pillWorkspace = document.getElementById('pill-workspace');
-        if (pillWorkspace) {
-            pillWorkspace.addEventListener('click', async (e) => {
+        const btnOpenControlPanel = document.getElementById('btn-open-control-panel');
+        if (btnOpenControlPanel) {
+            btnOpenControlPanel.addEventListener('click', async (e) => {
                 e.stopPropagation();
                 e.preventDefault();
-                try {
-                    await fetch('/api/control/fleet', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ action: 'open_chat_workspace' })
-                    });
-                } catch (err) { /* shell may be absent (pywebview mode) — silent no-op */ }
+                await openFleetAction('open_control_panel');
             });
         }
 
@@ -2639,6 +3052,305 @@
             }
         }
 
+
+        /* ==============================
+           PILL PRIORITY DISPLAY (minimized 220x38)
+           P1: voice states (existing) ? handled by CSS/data-state
+           P2: transient notification morph (5s)
+           P3: now playing music
+           P4: ambient idle carousel (system pulse / tasks / clock)
+           ============================== */
+        const pillNotify = document.getElementById('pill-notify');
+        const pillNotifyText = document.getElementById('pill-notify-text');
+        const pillNotifyIcon = document.getElementById('pill-notify-icon');
+        const pillMedia = document.getElementById('pill-media');
+        const pillMediaText = document.getElementById('pill-media-text');
+        const pillCarousel = document.getElementById('pill-carousel');
+        const pillTaskText = document.getElementById('pill-task-text');
+        const pillTaskDot = document.getElementById('pill-task-dot');
+
+        const PILL = {
+            notifyTimer: null,
+            notifyUntil: 0,
+            media: null, // {title, artist, playing}
+            carouselIndex: 0,
+            carouselTimer: null,
+            tasksTimer: null,
+            pendingTasks: 0,
+            pendingReminders: 0,
+            nextDeadline: null,
+            deadlineTimer: null
+        };
+
+        function pillIsIdle() { return currentState === 'standby'; }
+
+        function setPillMode(mode) {
+            hudCard.classList.remove('pill-mode-notify', 'pill-mode-media', 'pill-mode-idle');
+            if (mode) hudCard.classList.add('pill-mode-' + mode);
+        }
+
+        function pillCarouselSlides() {
+            return pillCarousel ? Array.from(pillCarousel.querySelectorAll('.pill-slide')) : [];
+        }
+        function pillShowSlide(index) {
+            const slides = pillCarouselSlides();
+            if (!slides.length) return;
+            PILL.carouselIndex = ((index % slides.length) + slides.length) % slides.length;
+            slides.forEach((el, i) => el.classList.toggle('is-active', i === PILL.carouselIndex));
+        }
+        function pillStopCarousel() {
+            if (PILL.carouselTimer !== null) { window.clearInterval(PILL.carouselTimer); PILL.carouselTimer = null; }
+        }
+        function pillStartCarousel() {
+            if (PILL.carouselTimer !== null || !pillCarousel) return;
+            PILL.carouselTimer = window.setInterval(() => {
+                if (!pillIsIdle() || PILL.notifyUntil > Date.now() || (PILL.media && PILL.media.playing)) return;
+                pillShowSlide(PILL.carouselIndex + 1);
+            }, 8000);
+        }
+        function pillCycleCarouselManual(e) {
+            if (e) { e.stopPropagation(); e.preventDefault(); }
+            if (!pillIsIdle() || PILL.notifyUntil > Date.now() || (PILL.media && PILL.media.playing)) return;
+            pillShowSlide(PILL.carouselIndex + 1);
+            pillStopCarousel();
+            pillStartCarousel();
+        }
+        if (pillCarousel) {
+            pillCarousel.addEventListener('click', pillCycleCarouselManual);
+        }
+
+        // Buddy character: playful reaction then advance carousel
+        const pillBuddy = document.getElementById('pill-buddy');
+        const pillBuddyLabel = document.getElementById('pill-buddy-label');
+        let buddyReactTimer = null;
+        const BUDDY_LINES = ['L.E.O.', 'ready', 'online', 'hi!', 'listening'];
+        let buddyLineIndex = 0;
+        function buddyReact(e) {
+            if (e) { e.stopPropagation(); e.preventDefault(); }
+            if (!pillBuddy || !pillIsIdle() || PILL.notifyUntil > Date.now() || (PILL.media && PILL.media.playing)) return;
+            if (pillBuddy.classList.contains('is-reacting')) return;
+            pillBuddy.classList.add('is-reacting');
+            if (pillBuddyLabel) { buddyLineIndex = (buddyLineIndex + 1) % BUDDY_LINES.length; pillBuddyLabel.textContent = BUDDY_LINES[buddyLineIndex]; }
+            if (buddyReactTimer) window.clearTimeout(buddyReactTimer);
+            buddyReactTimer = window.setTimeout(() => {
+                pillBuddy.classList.remove('is-reacting');
+                buddyReactTimer = null;
+                // advance to next idle slide after the reaction
+                if (pillIsIdle() && !(PILL.notifyUntil > Date.now()) && !(PILL.media && PILL.media.playing)) {
+                    pillShowSlide(PILL.carouselIndex + 1);
+                    pillStopCarousel();
+                    pillStartCarousel();
+                }
+            }, 900);
+        }
+        if (pillBuddy) {
+            pillBuddy.addEventListener('click', buddyReact);
+        }
+
+        function setMarqueeText(el, text) {
+            if (!el) return;
+            const t = String(text || '').trim();
+            el.textContent = t;
+            el.classList.remove('is-marquee');
+            // marquee if overflowing: duplicate content for seamless loop
+            requestAnimationFrame(() => {
+                const track = el.parentElement;
+                if (!track) return;
+                if (el.scrollWidth > track.clientWidth + 4) {
+                    el.textContent = t + '   ?   ' + t;
+                    el.classList.add('is-marquee');
+                }
+            });
+        }
+
+        function pillNotifyIconSvg(kind) {
+            if (kind === 'reminder') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><path d="M12 8v4l2.5 1.5"/></svg>';
+            if (kind === 'alert') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 18H4L12 3Z"/><path d="M12 9v3"/><circle cx="12" cy="14.5" r=".7" fill="currentColor" stroke="none"/></svg>';
+            return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>';
+        }
+
+        function showPillNotification(payload) {
+            const data = payload || {};
+            const title = String(data.title || data.message || data.text || 'Notification').trim();
+            const kind = String(data.kind || data.type_kind || 'info').toLowerCase();
+            const duration = Math.max(1500, Number(data.duration_ms || 5000));
+            if (!pillNotify || !pillNotifyText) return;
+            pillNotify.className = 'pill-notify kind-' + (kind === 'reminder' ? 'reminder' : (kind === 'alert' ? 'alert' : 'info'));
+            if (pillNotifyIcon) pillNotifyIcon.innerHTML = pillNotifyIconSvg(kind);
+            setMarqueeText(pillNotifyText, title);
+            PILL.notifyUntil = Date.now() + duration;
+            if (PILL.notifyTimer) window.clearTimeout(PILL.notifyTimer);
+            PILL.notifyTimer = window.setTimeout(() => {
+                PILL.notifyUntil = 0;
+                PILL.notifyTimer = null;
+                refreshPillPriority();
+            }, duration);
+            refreshPillPriority();
+        }
+        window.leoPillNotify = function (payload) { showPillNotification(payload || {}); };
+
+        function normalizeMediaPayload(payload) {
+            if (!payload || typeof payload !== 'object') return null;
+            const title = String(payload.title || payload.track || '').trim();
+            const artist = String(payload.artist || payload.subtitle || '').trim();
+            const playing = payload.playing === true || payload.status === 'playing' || payload.playback_status === 'playing';
+            const app = String(payload.app || payload.source || '').trim();
+            if (!title && !artist) return null;
+            return { title, artist, playing, app };
+        }
+        function setPillMedia(payload) {
+            const media = normalizeMediaPayload(payload);
+            if (!media || (!media.playing && !media.title)) {
+                PILL.media = null;
+            } else {
+                PILL.media = media;
+            }
+            renderPillMedia();
+            refreshPillPriority();
+        }
+        window.leoPillMedia = function (payload) { setPillMedia(payload); };
+
+        function renderPillMedia() {
+            if (!pillMedia || !pillMediaText) return;
+            const m = PILL.media;
+            if (!m) { pillMedia.classList.add('is-paused'); setMarqueeText(pillMediaText, ''); return; }
+            pillMedia.classList.toggle('is-paused', !m.playing);
+            const label = [m.title, m.artist].filter(Boolean).join(' ? ') || 'Now Playing';
+            setMarqueeText(pillMediaText, label);
+        }
+
+        function refreshPillPriority() {
+            // P1: active voice states own the pill (CSS also enforces)
+            if (!pillIsIdle()) {
+                setPillMode(null);
+                pillStopCarousel();
+                return;
+            }
+            // P2: transient notification
+            if (PILL.notifyUntil > Date.now()) {
+                setPillMode('notify');
+                pillStopCarousel();
+                return;
+            }
+            // P3: now playing music
+            if (PILL.media && PILL.media.playing) {
+                setPillMode('media');
+                pillStopCarousel();
+                return;
+            }
+            // P4: ambient idle carousel
+            setPillMode('idle');
+            pillShowSlide(PILL.carouselIndex);
+            pillStartCarousel();
+        }
+
+
+        function renderPillTasks() {
+            if (!pillTaskText || !pillTaskDot) return;
+            const t = PILL.pendingTasks;
+            const r = PILL.pendingReminders;
+            const total = t + r;
+            pillTaskDot.classList.toggle('has-pending', total > 0);
+            if (total === 0) {
+                pillTaskText.textContent = 'All clear \u00B7 no tasks';
+            } else {
+                const parts = [];
+                if (t > 0) parts.push(t + ' task' + (t === 1 ? '' : 's'));
+                if (r > 0) parts.push(r + ' reminder' + (r === 1 ? '' : 's'));
+                pillTaskText.textContent = parts.join(' \u00B7 ') + ' pending';
+            }
+        }
+
+        async function pollPillTasks() {
+            try {
+                const [tr, rr, dl] = await Promise.all([
+                    fetch('/tasks').then(r => r.ok ? r.json() : null).catch(() => null),
+                    fetch('/reminders').then(r => r.ok ? r.json() : null).catch(() => null),
+                    fetch('/api/deadlines').then(r => r.ok ? r.json() : null).catch(() => null)
+                ]);
+                if (tr && Array.isArray(tr.tasks)) {
+                    PILL.pendingTasks = tr.tasks.filter(x => !x.completed).length;
+                }
+                if (rr && Array.isArray(rr.reminders)) {
+                    PILL.pendingReminders = rr.reminders.filter(x => !x.fired && !x.completed).length;
+                }
+                if (dl && Array.isArray(dl.deadlines)) {
+                    const pending = dl.deadlines.filter(x => !x.completed).sort((a, b) => a.due - b.due);
+                    PILL.nextDeadline = pending[0] || null;
+                    renderPillDeadline();
+                }
+                renderPillTasks();
+            } catch (e) {}
+        }
+
+        function ensurePillTaskPolling() {
+            if (PILL.tasksTimer !== null) return;
+            pollPillTasks();
+            PILL.tasksTimer = window.setInterval(pollPillTasks, 30000);
+            PILL.deadlineTimer = window.setInterval(renderPillDeadline, 15000);
+        }
+
+        function handlePillHudEvent(evt) {
+            if (!evt || !evt.type) return;
+            const d = evt.data || {};
+            if (evt.type === 'reminder_due') {
+                const title = d.title ? String(d.title) : 'Reminder due';
+                showPillNotification({ title: title, kind: 'reminder', duration_ms: 5000 });
+                // refresh counts
+                pollPillTasks();
+                return;
+            }
+            if (evt.type === 'notification' || evt.type === 'alert') {
+                showPillNotification({
+                    title: d.title || d.message || d.text || 'Notification',
+                    kind: evt.type === 'alert' ? 'alert' : (d.kind || 'info'),
+                    duration_ms: d.duration_ms || 5000
+                });
+                return;
+            }
+            if (evt.type === 'notice' && d.message) {
+                // show as subtle info notification in the pill too (non-blocking)
+                showPillNotification({ title: String(d.message), kind: 'info', duration_ms: 4000 });
+                return;
+            }
+            if (evt.type === 'deadline_soon') {
+                const mins = Number(d.minutes_left || 0);
+                showPillNotification({
+                    title: (d.title ? String(d.title) : 'Deadline') + (mins > 0 ? ' in ' + mins + 'm' : ''),
+                    kind: 'reminder',
+                    duration_ms: 5000
+                });
+                pollPillTasks();
+                if (typeof dlLoad === 'function' && typeof currentView !== 'undefined' && currentView === 'deadlines') dlLoad();
+                return;
+            }
+            if (evt.type === 'deadline_due') {
+                showPillNotification({
+                    title: (d.title ? String(d.title) : 'Deadline') + ' is due',
+                    kind: 'alert',
+                    duration_ms: 6000
+                });
+                pollPillTasks();
+                if (typeof dlLoad === 'function' && typeof currentView !== 'undefined' && currentView === 'deadlines') dlLoad();
+                return;
+            }
+            if (evt.type === 'clipboard') {
+                if (typeof cbLoad === 'function' && typeof currentView !== 'undefined' && currentView === 'clipboard') cbLoad();
+                return;
+            }
+            if (evt.type === 'privacy') {
+                if (typeof applyPrivacy === 'function') applyPrivacy(!!d.enabled, true);
+                return;
+            }
+            if (evt.type === 'media') {
+                setPillMedia(d);
+                return;
+            }
+            if (evt.type === 'activity') {
+                // light refresh for task/reminder counts when relevant
+                if (d && (d.type === 'task' || d.type === 'reminder')) pollPillTasks();
+            }
+        }
         window.setHudState = function (state) {
             applyState(state);
         };
@@ -2682,6 +3394,8 @@
                                 }
                             }, 350);
                         }
+                        /* Pill priority display: notifications / reminders / media / activity */
+                        if (typeof handlePillHudEvent === 'function') handlePillHudEvent(evt);
                     } catch (err) { /* ignore malformed frames */ }
                 };
             } catch (e) { /* SSE unavailable — legacy polling still applies */ }
@@ -2726,13 +3440,24 @@
             toggleExpand(false);
         });
 
-        // Click-to-expand on collapsed pill
+        // Click-to-expand on collapsed pill. Center slot handles idle-carousel/
+        // character interactions without expanding; other states can expand.
         const pillIndicator = document.getElementById('pill-indicator');
+        const pillCenter = document.getElementById('pill-center');
+        const pillLeft = document.querySelector('.pill-indicator .pill-left');
+        if (pillLeft) {
+            pillLeft.addEventListener('click', (e) => {
+                if (isExpanded) return;
+                e.stopPropagation();
+                toggleExpand(true);
+            });
+        }
         if (pillIndicator) {
             pillIndicator.addEventListener('click', (e) => {
-                if (!isExpanded) {
-                    toggleExpand(true);
-                }
+                if (isExpanded) return;
+                const idleCarouselActive = pillIsIdle() && hudCard.classList.contains('pill-mode-idle');
+                if (idleCarouselActive && pillCenter && pillCenter.contains(e.target)) return;
+                toggleExpand(true);
             });
         }
 
@@ -4145,6 +4870,513 @@
             if (name === 'activity') pdLoadActivity();
         };
 
+        /* ==============================
+           ISLAND HUD PHASE 1: deadlines, clipboard ring, privacy
+           ============================== */
+        const dlForm = document.getElementById('dl-form');
+        const dlInput = document.getElementById('dl-input');
+        const dlAddBtn = document.getElementById('dl-add');
+        const dlNext = document.getElementById('dl-next');
+        const dlList = document.getElementById('dl-list');
+        const dlDoneList = document.getElementById('dl-done-list');
+        const dlDoneToggle = document.getElementById('dl-done-toggle');
+        const dlDoneBtn = document.getElementById('dl-done-btn');
+        const dlToast = document.getElementById('dl-toast');
+
+        const cbForm = document.getElementById('cb-form');
+        const cbInput = document.getElementById('cb-input');
+        const cbPinned = document.getElementById('cb-pinned');
+        const cbList = document.getElementById('cb-list');
+        const cbPauseBtn = document.getElementById('cb-pause');
+        const cbClearBtn = document.getElementById('cb-clear');
+        const cbPrivacySwitch = document.getElementById('cb-privacy');
+        const cbToast = document.getElementById('cb-toast');
+
+        const btnPrivacy = document.getElementById('btn-privacy');
+        const pillDeadlineText = document.getElementById('pill-deadline-text');
+        const pillDeadlineWrap = document.getElementById('pill-deadline');
+
+        const DL = { showDone: false, submitting: false };
+        const CB = { paused: false, confirmingClear: false };
+        const PRIV = { on: false };
+
+        function islandToast(host, msg, isError) {
+            if (!host) return;
+            host.hidden = false;
+            host.textContent = String(msg || '');
+            host.classList.toggle('is-error', !!isError);
+            if (host._toastTimer) clearTimeout(host._toastTimer);
+            host._toastTimer = setTimeout(() => { host.hidden = true; }, 3200);
+        }
+
+        function fmtLeft(seconds) {
+            let sec = Math.floor(Number(seconds) || 0);
+            const overdue = sec < 0;
+            sec = Math.abs(sec);
+            const d = Math.floor(sec / 86400);
+            const h = Math.floor((sec % 86400) / 3600);
+            const m = Math.floor((sec % 3600) / 60);
+            let label;
+            if (d > 0) label = d + 'd ' + h + 'h';
+            else if (h > 0) label = h + 'h ' + m + 'm';
+            else if (m > 0) label = m + 'm';
+            else label = Math.max(1, sec) + 's';
+            return { text: (overdue ? 'overdue ' : '') + label, overdue: overdue, soon: !overdue && sec <= 3600 };
+        }
+
+        function dlApplyCount(el, due) {
+            if (!el) return;
+            const f = fmtLeft(due - Date.now() / 1000);
+            el.textContent = f.text;
+            el.classList.toggle('is-soon', f.soon);
+            el.classList.toggle('is-overdue', f.overdue);
+        }
+
+        function dlRow(item) {
+            const row = document.createElement('div');
+            row.className = 'dl-item' + (item.completed ? ' is-completed' : '');
+            row.dataset.deadlineId = item.id;
+            row.dataset.due = String(item.due);
+
+            if (!item.completed) {
+                const check = document.createElement('button');
+                check.type = 'button';
+                check.className = 'pd-check';
+                check.title = 'Mark completed';
+                check.setAttribute('aria-label', 'Mark deadline completed');
+                row.appendChild(check);
+            }
+
+            if (item.tag) {
+                const tag = document.createElement('span');
+                tag.className = 'dl-tag';
+                tag.textContent = item.tag;
+                row.appendChild(tag);
+            }
+
+            const title = document.createElement('span');
+            title.className = 'pd-item-title' + (item.completed ? ' is-done' : '');
+            title.textContent = item.title;
+            row.appendChild(title);
+
+            const count = document.createElement('span');
+            count.className = 'dl-count';
+            if (item.completed) count.textContent = 'done';
+            else dlApplyCount(count, item.due);
+            row.appendChild(count);
+
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'pd-del';
+            del.textContent = '×';
+            del.title = 'Delete deadline';
+            del.setAttribute('aria-label', 'Delete deadline');
+            row.appendChild(del);
+            return row;
+        }
+
+        function dlRender(items) {
+            const pending = items.filter(d => !d.completed).sort((a, b) => a.due - b.due);
+            const done = items.filter(d => d.completed).sort((a, b) => b.due - a.due);
+
+            if (dlNext) {
+                dlNext.innerHTML = '';
+                const next = pending[0];
+                if (!next) {
+                    const empty = document.createElement('span');
+                    empty.className = 'dl-next-empty';
+                    empty.textContent = 'No upcoming deadlines.';
+                    dlNext.appendChild(empty);
+                } else {
+                    const tag = document.createElement('span');
+                    tag.className = 'dl-tag';
+                    tag.textContent = next.tag || 'next';
+                    const title = document.createElement('span');
+                    title.className = 'dl-next-title';
+                    title.textContent = next.title;
+                    const count = document.createElement('span');
+                    count.className = 'dl-next-count';
+                    dlApplyCount(count, next.due);
+                    dlNext.appendChild(tag);
+                    dlNext.appendChild(title);
+                    dlNext.appendChild(count);
+                }
+            }
+
+            if (dlList) {
+                dlList.innerHTML = '';
+                if (!pending.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'pd-empty';
+                    empty.textContent = 'No deadlines yet.';
+                    dlList.appendChild(empty);
+                } else {
+                    pending.forEach(d => dlList.appendChild(dlRow(d)));
+                }
+            }
+
+            if (dlDoneList) {
+                dlDoneList.innerHTML = '';
+                done.forEach(d => dlDoneList.appendChild(dlRow(d)));
+                dlDoneList.hidden = !DL.showDone || !done.length;
+            }
+            if (dlDoneToggle) dlDoneToggle.hidden = done.length === 0;
+            if (dlDoneBtn) dlDoneBtn.textContent = DL.showDone ? 'Hide completed' : 'Show completed (' + done.length + ')';
+        }
+
+        async function dlLoad() {
+            try {
+                const res = await fetch('/api/deadlines', { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                const items = Array.isArray(data.deadlines) ? data.deadlines : [];
+                dlRender(items);
+                const pending = items.filter(d => !d.completed).sort((a, b) => a.due - b.due);
+                PILL.nextDeadline = pending[0] || null;
+                renderPillDeadline();
+            } catch (e) { /* transient */ }
+        }
+
+        async function dlSubmit() {
+            const text = (dlInput && dlInput.value ? dlInput.value : '').trim();
+            if (!text || DL.submitting) return;
+            DL.submitting = true;
+            try {
+                const res = await fetch('/api/deadlines', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text: text })
+                });
+                const data = await res.json();
+                if (res.ok && data.ok) {
+                    dlInput.value = '';
+                    dlLoad();
+                } else {
+                    islandToast(dlToast, data.message || 'Could not add deadline.', true);
+                }
+            } catch (e) {
+                islandToast(dlToast, 'Could not add deadline.', true);
+            } finally {
+                DL.submitting = false;
+            }
+        }
+
+        function updateCountdowns() {
+            document.querySelectorAll('.dl-item[data-due]').forEach(row => {
+                if (row.classList.contains('is-completed')) return;
+                const count = row.querySelector('.dl-count');
+                if (count) dlApplyCount(count, Number(row.dataset.due));
+            });
+            if (dlNext) {
+                const count = dlNext.querySelector('.dl-next-count');
+                const first = document.querySelector('.dl-item[data-due]:not(.is-completed)');
+                if (count && first) dlApplyCount(count, Number(first.dataset.due));
+            }
+            if (PILL.nextDeadline) {
+                const wrap = pillDeadlineWrap;
+                const f = fmtLeft(PILL.nextDeadline.due - Date.now() / 1000);
+                if (wrap) wrap.className = 'pill-deadline' + (f.overdue ? ' is-overdue' : (f.soon ? ' is-soon' : ''));
+            }
+        }
+
+        function renderPillDeadline() {
+            if (!pillDeadlineText) return;
+            const d = PILL.nextDeadline;
+            if (!d) {
+                pillDeadlineText.textContent = 'No deadlines';
+                if (pillDeadlineWrap) pillDeadlineWrap.className = 'pill-deadline';
+                return;
+            }
+            const f = fmtLeft(d.due - Date.now() / 1000);
+            pillDeadlineText.textContent = d.title + ' · ' + f.text;
+            if (pillDeadlineWrap) pillDeadlineWrap.className = 'pill-deadline' + (f.overdue ? ' is-overdue' : (f.soon ? ' is-soon' : ''));
+        }
+
+        function cbRow(item) {
+            const row = document.createElement('div');
+            row.className = 'cb-item';
+            row.dataset.clipboardId = item.id;
+
+            const body = document.createElement('div');
+            body.className = 'cb-body';
+            const content = document.createElement('div');
+            content.className = 'cb-content';
+            content.textContent = item.content;
+            content.title = item.content;
+            const meta = document.createElement('div');
+            meta.className = 'cb-meta';
+            meta.textContent = pdRelTime(item.created_at) + (item.pinned ? ' · pinned' : '');
+            body.appendChild(content);
+            body.appendChild(meta);
+
+            const actions = document.createElement('div');
+            actions.className = 'cb-actions';
+
+            const copy = document.createElement('button');
+            copy.type = 'button';
+            copy.className = 'cb-btn cb-copy';
+            copy.textContent = '⧉';
+            copy.title = 'Copy to clipboard';
+            copy.setAttribute('aria-label', 'Copy to clipboard');
+
+            const pin = document.createElement('button');
+            pin.type = 'button';
+            pin.className = 'cb-btn cb-pin' + (item.pinned ? ' is-pinned' : '');
+            pin.textContent = item.pinned ? '★' : '☆';
+            pin.title = item.pinned ? 'Unpin snippet' : 'Pin snippet';
+            pin.setAttribute('aria-label', pin.title);
+
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'cb-btn cb-del';
+            del.textContent = '×';
+            del.title = 'Delete from history';
+            del.setAttribute('aria-label', 'Delete from history');
+
+            actions.appendChild(copy);
+            actions.appendChild(pin);
+            actions.appendChild(del);
+            row.appendChild(body);
+            row.appendChild(actions);
+            return row;
+        }
+
+        function cbRender(items) {
+            if (cbPinned) {
+                cbPinned.innerHTML = '';
+                const pinned = items.filter(i => i.pinned);
+                if (!pinned.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'pd-empty';
+                    empty.textContent = 'No pinned snippets.';
+                    cbPinned.appendChild(empty);
+                } else {
+                    pinned.forEach(i => cbPinned.appendChild(cbRow(i)));
+                }
+            }
+            if (cbList) {
+                cbList.innerHTML = '';
+                const recent = items.filter(i => !i.pinned);
+                if (!recent.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'pd-empty';
+                    empty.textContent = 'Copy something to build your ring.';
+                    cbList.appendChild(empty);
+                } else {
+                    recent.forEach(i => cbList.appendChild(cbRow(i)));
+                }
+            }
+        }
+
+        async function cbLoad() {
+            try {
+                const res = await fetch('/api/clipboard', { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                CB.paused = !!data.paused;
+                applyPrivacy(!!data.privacy, true);
+                if (cbPauseBtn) {
+                    cbPauseBtn.textContent = CB.paused ? 'Resume capture' : 'Pause capture';
+                    cbPauseBtn.classList.toggle('is-active', CB.paused);
+                }
+                cbRender(Array.isArray(data.items) ? data.items : []);
+            } catch (e) { /* transient */ }
+        }
+
+        function cbCopyText(text) {
+            const done = () => islandToast(cbToast, 'Copied to clipboard.', false);
+            const fail = () => islandToast(cbToast, 'Could not copy.', true);
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(done).catch(() => cbCopyFallback(text, done, fail));
+            } else {
+                cbCopyFallback(text, done, fail);
+            }
+        }
+
+        function cbCopyFallback(text, done, fail) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+                document.execCommand('copy');
+                done();
+            } catch (e) {
+                fail();
+            }
+            ta.remove();
+        }
+
+        async function cbTogglePause() {
+            try {
+                const res = await fetch('/api/clipboard/pause', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ paused: !CB.paused })
+                });
+                const data = await res.json();
+                CB.paused = !!data.paused;
+                if (cbPauseBtn) {
+                    cbPauseBtn.textContent = CB.paused ? 'Resume capture' : 'Pause capture';
+                    cbPauseBtn.classList.toggle('is-active', CB.paused);
+                }
+                islandToast(cbToast, CB.paused ? 'Clipboard capture paused.' : 'Clipboard capture resumed.', false);
+            } catch (e) {
+                islandToast(cbToast, 'Could not change capture state.', true);
+            }
+        }
+
+        async function cbClearHistory() {
+            if (!CB.confirmingClear) {
+                CB.confirmingClear = true;
+                if (cbClearBtn) cbClearBtn.textContent = 'Confirm clear?';
+                setTimeout(() => {
+                    CB.confirmingClear = false;
+                    if (cbClearBtn) cbClearBtn.textContent = 'Clear history';
+                }, 4000);
+                return;
+            }
+            CB.confirmingClear = false;
+            if (cbClearBtn) cbClearBtn.textContent = 'Clear history';
+            try {
+                await fetch('/api/clipboard/clear', { method: 'POST' });
+                cbLoad();
+            } catch (e) { /* transient */ }
+        }
+
+        function applyPrivacy(on, silent) {
+            PRIV.on = !!on;
+            document.body.classList.toggle('privacy-on', PRIV.on);
+            if (hudCard) hudCard.classList.toggle('privacy-on', PRIV.on);
+            if (btnPrivacy) {
+                btnPrivacy.classList.toggle('is-active', PRIV.on);
+                btnPrivacy.setAttribute('aria-pressed', PRIV.on ? 'true' : 'false');
+            }
+            if (cbPrivacySwitch) cbPrivacySwitch.setAttribute('aria-checked', PRIV.on ? 'true' : 'false');
+            if (!silent && PRIV.on && typeof showPillNotification === 'function') {
+                showPillNotification({ title: 'Privacy mode on', kind: 'alert', duration_ms: 3500 });
+            }
+        }
+
+        async function togglePrivacy() {
+            const next = !PRIV.on;
+            try {
+                const res = await fetch('/api/privacy', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled: next })
+                });
+                const data = await res.json();
+                applyPrivacy(!!data.enabled, false);
+                if (typeof cbLoad === 'function' && currentView === 'clipboard') cbLoad();
+            } catch (e) {
+                islandToast(dlToast, 'Could not change privacy mode.', true);
+            }
+        }
+
+        async function loadPrivacy() {
+            try {
+                const res = await fetch('/api/privacy', { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                applyPrivacy(!!data.enabled, true);
+            } catch (e) { /* transient */ }
+        }
+
+        if (dlForm) dlForm.addEventListener('submit', (e) => { e.preventDefault(); dlSubmit(); });
+        if (dlDoneBtn) dlDoneBtn.addEventListener('click', () => { DL.showDone = !DL.showDone; dlLoad(); });
+        if (dlList) {
+            dlList.addEventListener('click', async (e) => {
+                const check = e.target.closest('.pd-check');
+                const del = e.target.closest('.pd-del');
+                const row = e.target.closest('.dl-item');
+                if (!row) return;
+                const id = row.dataset.deadlineId;
+                if (!id) return;
+                try {
+                    if (check) await fetch('/api/deadlines/' + id + '/complete', { method: 'POST' });
+                    else if (del) await fetch('/api/deadlines/' + id, { method: 'DELETE' });
+                    else return;
+                    dlLoad();
+                } catch (err) { /* transient */ }
+            });
+        }
+        if (dlDoneList) {
+            dlDoneList.addEventListener('click', async (e) => {
+                const del = e.target.closest('.pd-del');
+                const row = e.target.closest('.dl-item');
+                if (!del || !row || !row.dataset.deadlineId) return;
+                try { await fetch('/api/deadlines/' + row.dataset.deadlineId, { method: 'DELETE' }); dlLoad(); } catch (err) {}
+            });
+        }
+
+        if (cbForm) {
+            cbForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const content = (cbInput && cbInput.value ? cbInput.value : '').trim();
+                if (!content) return;
+                try {
+                    const res = await fetch('/api/clipboard/snippet', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ content: content })
+                    });
+                    const data = await res.json();
+                    if (res.ok && data.ok) { cbInput.value = ''; cbLoad(); }
+                    else islandToast(cbToast, data.message || 'Could not save snippet.', true);
+                } catch (err) {
+                    islandToast(cbToast, 'Could not save snippet.', true);
+                }
+            });
+        }
+        [cbPinned, cbList].forEach((host) => {
+            if (!host) return;
+            host.addEventListener('click', async (e) => {
+                const row = e.target.closest('.cb-item');
+                if (!row || !row.dataset.clipboardId) return;
+                const id = row.dataset.clipboardId;
+                const item = (window._cbItems || []).find(i => i.id === id);
+                try {
+                    if (e.target.closest('.cb-copy')) {
+                        const content = item ? item.content : (row.querySelector('.cb-content') || {}).textContent;
+                        cbCopyText(content || '');
+                    } else if (e.target.closest('.cb-pin')) {
+                        const pinned = !(e.target.closest('.cb-pin').classList.contains('is-pinned'));
+                        await fetch('/api/clipboard/pin', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ id: id, pinned: pinned })
+                        });
+                        cbLoad();
+                    } else if (e.target.closest('.cb-del')) {
+                        await fetch('/api/clipboard/' + id, { method: 'DELETE' });
+                        cbLoad();
+                    }
+                } catch (err) { /* transient */ }
+            });
+        });
+        if (cbPauseBtn) cbPauseBtn.addEventListener('click', cbTogglePause);
+        if (cbClearBtn) cbClearBtn.addEventListener('click', cbClearHistory);
+        if (cbPrivacySwitch) cbPrivacySwitch.addEventListener('click', togglePrivacy);
+        if (btnPrivacy) btnPrivacy.addEventListener('click', togglePrivacy);
+
+        // Cache the last item list for copy actions.
+        const _cbRenderBase = cbRender;
+        cbRender = function (items) {
+            window._cbItems = items || [];
+            _cbRenderBase(items);
+        };
+
+        // Lazy-load Island views on open.
+        const _islandOrigSwitchView = switchView;
+        switchView = function (name) {
+            _islandOrigSwitchView(name);
+            if (name === 'deadlines') dlLoad();
+            if (name === 'clipboard') cbLoad();
+        };
+
         /* DI-1: waveform driver body, invoked by the gated wfTimer
            (updateWaveformAnimation) instead of an unconditional interval.
            Bars are in the expanded rail, so this only runs when expanded. */
@@ -4377,10 +5609,25 @@
             updateSystemPolling();
         };
 
+        async function hydratePillMedia() {
+            try {
+                const res = await fetch('/api/media', { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (typeof setPillMedia === 'function') setPillMedia(data);
+            } catch (e) { /* backend may be unavailable */ }
+        }
+
         applyExpandedState(false);
         applyState('standby');
         updateTelemetryPolling();
         updateWaveformAnimation();
+        ensurePillTaskPolling();
+        refreshPillPriority();
+        hydratePillMedia();
+        dlLoad();
+        loadPrivacy();
+        window.setInterval(updateCountdowns, 15000);
         leoTime.textContent = nowTime();
     </script>
 </body>
