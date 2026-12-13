@@ -18,6 +18,7 @@ import platform
 import tempfile
 import threading
 import logging
+import ctypes
 from typing import Any, Generator, Optional
 
 from flask import Flask, render_template, request, jsonify, Response
@@ -1136,6 +1137,272 @@ def _start_media_watch() -> None:
 
 
 _start_media_watch()
+
+
+# ==============================================================================
+# WINDOW DRAG BRIDGE (frameless HUD repositioning)
+# ==============================================================================
+# The shipped Tauri shell exposes no core window permissions, so HTML drag
+# regions (`data-tauri-drag-region`) cannot invoke `start_dragging`. Instead the
+# backend repositions the real top-level HUD window with native Win32
+# SetWindowPos while the left mouse button is held. The frontend only signals
+# start/stop; this loop follows the OS cursor, so movement stays smooth and
+# native-feeling without requiring a Tauri rebuild.
+class _WinPoint(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class _WinRect(ctypes.Structure):
+    _fields_ = [
+        ("left", ctypes.c_long),
+        ("top", ctypes.c_long),
+        ("right", ctypes.c_long),
+        ("bottom", ctypes.c_long),
+    ]
+
+
+try:
+    _WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+except Exception:  # pragma: no cover - non-Windows safety
+    _WNDENUMPROC = None
+
+_win32_lock = threading.Lock()
+_win32_loaded = False
+_win32_api: Optional[dict[str, Any]] = None
+
+_drag_lock = threading.Lock()
+_drag_stop = threading.Event()
+_drag_thread: Optional[threading.Thread] = None
+
+_HUD_WINDOW_TITLES = ("L.E.O.", "L.E.O. HUD")
+_VK_LBUTTON = 0x01
+_SWP_NOSIZE = 0x0001
+_SWP_NOACTIVATE = 0x0010
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+def _win32() -> Optional[dict[str, Any]]:
+    """Load user32/kernel32 once with safe 64-bit prototypes."""
+    global _win32_api, _win32_loaded
+    with _win32_lock:
+        if _win32_loaded:
+            return _win32_api
+        _win32_loaded = True
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            _win32_api = None
+            return None
+        try:
+            user32 = windll.user32
+            kernel32 = windll.kernel32
+        except Exception:
+            _win32_api = None
+            return None
+
+        try:
+            user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+            user32.FindWindowW.restype = ctypes.c_void_p
+            user32.GetWindowTextLengthW.argtypes = [ctypes.c_void_p]
+            user32.GetWindowTextLengthW.restype = ctypes.c_int
+            user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+            user32.GetWindowTextW.restype = ctypes.c_int
+            user32.GetWindowThreadProcessId.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_ulong),
+            ]
+            user32.GetWindowThreadProcessId.restype = ctypes.c_ulong
+            user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
+            user32.IsWindowVisible.restype = ctypes.c_bool
+            user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(_WinRect)]
+            user32.GetWindowRect.restype = ctypes.c_bool
+            user32.GetCursorPos.argtypes = [ctypes.POINTER(_WinPoint)]
+            user32.GetCursorPos.restype = ctypes.c_bool
+            user32.SetWindowPos.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_uint,
+            ]
+            user32.SetWindowPos.restype = ctypes.c_bool
+            user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+            user32.GetAsyncKeyState.restype = ctypes.c_short
+            user32.EnumWindows.restype = ctypes.c_bool
+
+            kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_bool, ctypes.c_ulong]
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.QueryFullProcessImageNameW.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_ulong,
+                ctypes.c_wchar_p,
+                ctypes.POINTER(ctypes.c_ulong),
+            ]
+            kernel32.QueryFullProcessImageNameW.restype = ctypes.c_bool
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.restype = ctypes.c_bool
+        except Exception:
+            # Prototypes are an optimization; keep the raw APIs usable.
+            pass
+
+        _win32_api = {"user32": user32, "kernel32": kernel32}
+        return _win32_api
+
+
+def _window_process_path(hwnd: int) -> str:
+    api = _win32()
+    if not api or not hwnd:
+        return ""
+    user32 = api["user32"]
+    kernel32 = api["kernel32"]
+    try:
+        pid = ctypes.c_ulong(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return ""
+        handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+        if not handle:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = ctypes.c_ulong(len(buf))
+            if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                return buf.value
+            return ""
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return ""
+
+
+def _find_hud_hwnd() -> int:
+    """Locate the frameless Tauri HUD window (title, then process fallback)."""
+    api = _win32()
+    if not api:
+        return 0
+    user32 = api["user32"]
+
+    for title in _HUD_WINDOW_TITLES:
+        try:
+            hwnd = int(user32.FindWindowW(None, title) or 0)
+        except Exception:
+            hwnd = 0
+        if hwnd:
+            return hwnd
+
+    if _WNDENUMPROC is None:
+        return 0
+    matches: list[int] = []
+
+    def _callback(hwnd: int, _lparam: int) -> bool:
+        try:
+            handle = int(hwnd or 0)
+            if not handle or not user32.IsWindowVisible(handle):
+                return True
+            if _window_process_path(handle).lower().endswith("leo-hud.exe"):
+                matches.append(handle)
+        except Exception:
+            pass
+        return True
+
+    try:
+        user32.EnumWindows(_WNDENUMPROC(_callback), 0)
+    except Exception:
+        return 0
+    return matches[0] if matches else 0
+
+
+def _start_window_drag() -> bool:
+    """Follow the OS cursor until the left button is released."""
+    global _drag_stop, _drag_thread
+    api = _win32()
+    if not api:
+        return False
+    user32 = api["user32"]
+    hwnd = _find_hud_hwnd()
+    if not hwnd:
+        return False
+
+    try:
+        cursor = _WinPoint()
+        if not user32.GetCursorPos(ctypes.byref(cursor)):
+            return False
+        rect = _WinRect()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return False
+    except Exception:
+        return False
+
+    start_cursor = (int(cursor.x), int(cursor.y))
+    start_pos = (int(rect.left), int(rect.top))
+
+    with _drag_lock:
+        # Cancel any previous drag before starting a new one.
+        _drag_stop.set()
+        if _drag_thread is not None and _drag_thread.is_alive():
+            _drag_thread.join(timeout=0.15)
+        stop_event = threading.Event()
+        _drag_stop = stop_event
+
+        def _loop() -> None:
+            started_at = time.monotonic()
+            hwnd_topmost = ctypes.c_void_p(-1)
+            last_delta: Optional[tuple[int, int]] = None
+            while not stop_event.is_set():
+                if (time.monotonic() - started_at) > 30.0:
+                    break
+                try:
+                    if not (int(user32.GetAsyncKeyState(_VK_LBUTTON)) & 0x8000):
+                        break
+                except Exception:
+                    break
+                try:
+                    point = _WinPoint()
+                    if not user32.GetCursorPos(ctypes.byref(point)):
+                        break
+                    dx = int(point.x) - start_cursor[0]
+                    dy = int(point.y) - start_cursor[1]
+                    if (dx, dy) != last_delta:
+                        last_delta = (dx, dy)
+                        user32.SetWindowPos(
+                            hwnd,
+                            hwnd_topmost,
+                            start_pos[0] + dx,
+                            start_pos[1] + dy,
+                            0,
+                            0,
+                            _SWP_NOSIZE | _SWP_NOACTIVATE,
+                        )
+                except Exception:
+                    break
+                time.sleep(0.008)
+
+        thread = threading.Thread(target=_loop, daemon=True, name="leo-window-drag")
+        _drag_thread = thread
+        thread.start()
+    return True
+
+
+def _stop_window_drag() -> None:
+    try:
+        _drag_stop.set()
+    except Exception:
+        pass
+
+
+@app.route('/api/window/drag', methods=['POST'])
+def api_window_drag():
+    """Start/stop native repositioning of the collapsed HUD pill."""
+    data = request.get_json(silent=True) or {}
+    action = str(data.get('action') or '').strip().lower()
+    if action == 'start':
+        return jsonify({"ok": bool(_start_window_drag())})
+    if action in ('stop', 'end'):
+        _stop_window_drag()
+        return jsonify({"ok": True})
+    return jsonify({"ok": False, "error": "unknown action"}), 400
+
 
 @app.route('/api/media', methods=['GET'])
 def api_media():

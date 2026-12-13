@@ -267,6 +267,20 @@
             -webkit-app-region: no-drag;
             user-select: none;
             -webkit-user-select: none;
+            touch-action: none;
+        }
+
+        .hud-card.is-pill-dragging .pill-left,
+        .hud-card.is-pill-dragging .pill-indicator {
+            cursor: grabbing;
+        }
+
+        /* Never let the companion SVG start a native image drag. */
+        .pill-indicator svg,
+        .pill-indicator img,
+        .pill-indicator button {
+            -webkit-user-drag: none;
+            user-drag: none;
         }
 
         .hud-card.expanded .pill-indicator {
@@ -3157,7 +3171,7 @@
                 const track = el.parentElement;
                 if (!track) return;
                 if (el.scrollWidth > track.clientWidth + 4) {
-                    el.textContent = t + '   ?   ' + t;
+                    el.textContent = t + '   \u00b7   ' + t;
                     el.classList.add('is-marquee');
                 }
             });
@@ -3215,7 +3229,7 @@
             const m = PILL.media;
             if (!m) { pillMedia.classList.add('is-paused'); setMarqueeText(pillMediaText, ''); return; }
             pillMedia.classList.toggle('is-paused', !m.playing);
-            const label = [m.title, m.artist].filter(Boolean).join(' ? ') || 'Now Playing';
+            const label = [m.title, m.artist].filter(Boolean).join(' \u2014 ') || 'Now Playing';
             setMarqueeText(pillMediaText, label);
         }
 
@@ -3440,14 +3454,103 @@
             toggleExpand(false);
         });
 
-        // Click-to-expand on collapsed pill. Center slot handles idle-carousel/
-        // character interactions without expanding; other states can expand.
+        // ------------------------------------------------------------------
+        // Drag-to-reposition (collapsed pill)
+        // ------------------------------------------------------------------
+        // The shipped Tauri shell has no core window permissions, so native
+        // `data-tauri-drag-region` drags are denied by its ACL. The backend
+        // exposes /api/window/drag, which repositions the real HUD HWND with
+        // Win32 SetWindowPos while the left button is held.
         const pillIndicator = document.getElementById('pill-indicator');
         const pillCenter = document.getElementById('pill-center');
         const pillLeft = document.querySelector('.pill-indicator .pill-left');
+        let pillDrag = null;
+        let pillSuppressClickUntil = 0;
+
+        function postWindowDrag(action) {
+            try {
+                fetch('/api/window/drag', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: action })
+                }).catch(function () {});
+            } catch (e) { /* backend unavailable */ }
+        }
+
+        function pillDragStart(e) {
+            if (isExpanded || !pillIndicator) return;
+            if (e.button !== 0 || e.isPrimary === false) return;
+            pillDrag = {
+                pointerId: e.pointerId,
+                startX: e.screenX || 0,
+                startY: e.screenY || 0,
+                movedPx: 0,
+                moved: false
+            };
+            // Pre-emptive: if pointerup is lost while the window follows a
+            // fast drag, any late synthetic click is still swallowed.
+            pillSuppressClickUntil = Date.now() + 10000;
+            hudCard.classList.add('is-pill-dragging');
+            postWindowDrag('start');
+        }
+
+        function pillDragMove(e) {
+            if (!pillDrag || e.pointerId !== pillDrag.pointerId) return;
+            if (typeof e.movementX === 'number' && typeof e.movementY === 'number') {
+                pillDrag.movedPx += Math.abs(e.movementX) + Math.abs(e.movementY);
+            }
+            const dx = Math.abs((e.screenX || 0) - pillDrag.startX);
+            const dy = Math.abs((e.screenY || 0) - pillDrag.startY);
+            if ((dx + dy) > 4 || pillDrag.movedPx > 4) pillDrag.moved = true;
+        }
+
+        function pillDragEnd(e) {
+            if (!pillDrag) return;
+            if (e && e.pointerId !== undefined && e.pointerId !== pillDrag.pointerId) return;
+            const moved = pillDrag.moved;
+            pillDrag = null;
+            hudCard.classList.remove('is-pill-dragging');
+            postWindowDrag('stop');
+            if (moved) {
+                // Swallow the synthetic click that follows a real drag.
+                pillSuppressClickUntil = Date.now() + 450;
+            } else {
+                // Plain click: allow the normal click-to-expand/carousel path.
+                pillSuppressClickUntil = 0;
+            }
+        }
+
+        if (pillIndicator) {
+            pillIndicator.addEventListener('pointerdown', pillDragStart);
+            // Capture-phase suppressor: after a real drag, stop the synthetic
+            // click before it reaches the carousel/buddy/expand handlers.
+            pillIndicator.addEventListener('click', function (e) {
+                if (Date.now() >= pillSuppressClickUntil) return;
+                pillSuppressClickUntil = 0;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            }, true);
+            window.addEventListener('pointermove', pillDragMove, true);
+            window.addEventListener('pointerup', pillDragEnd, true);
+            window.addEventListener('pointercancel', pillDragEnd, true);
+        }
+
+        function pillClickSuppressed(e) {
+            if (Date.now() >= pillSuppressClickUntil) return false;
+            pillSuppressClickUntil = 0;
+            if (e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+            return true;
+        }
+
+        // Click-to-expand on collapsed pill. Center slot handles idle-carousel/
+        // character interactions without expanding; other states can expand.
         if (pillLeft) {
             pillLeft.addEventListener('click', (e) => {
                 if (isExpanded) return;
+                if (pillClickSuppressed(e)) return;
                 e.stopPropagation();
                 toggleExpand(true);
             });
@@ -3455,6 +3558,7 @@
         if (pillIndicator) {
             pillIndicator.addEventListener('click', (e) => {
                 if (isExpanded) return;
+                if (pillClickSuppressed(e)) return;
                 const idleCarouselActive = pillIsIdle() && hudCard.classList.contains('pill-mode-idle');
                 if (idleCarouselActive && pillCenter && pillCenter.contains(e.target)) return;
                 toggleExpand(true);
