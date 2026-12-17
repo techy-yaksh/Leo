@@ -10,13 +10,14 @@ Workspace backend tests (full-screen chat + SQLite history):
 All DB writes go to a temp file (chat_store.DB_PATH is overridden).
 """
 
+import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from services import chat_store, server_service
+from services import chat_store, hud_events, server_service
 
 
 class FakeSpeechSession:
@@ -36,7 +37,7 @@ class FakeSpeechSession:
         self.is_finished = True
 
 
-def fake_stream(user_input, is_expanded=False, surface="pill"):
+def fake_stream(user_input, is_expanded=False, surface="pill", profile_id=None):
     fake_stream.surfaces.append(surface)
     yield {"type": "token", "data": "Hello "}
     yield {"type": "token", "data": "world."}
@@ -325,6 +326,207 @@ class WorkspaceApiTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         trans_mock.assert_not_called()
         dialog_mock.assert_not_called()
+
+
+class ModelSelectorTests(unittest.TestCase):
+    """Neural Workbench model selector: preferred profile routing, 429
+    fallback with metadata, stale profile handling, and /api/profiles shape.
+    Temp api_profiles.json; call_with_rotation clients are mocked."""
+
+    def setUp(self):
+        from services import settings_service
+        self.settings_service = settings_service
+        tmp = tempfile.TemporaryDirectory()
+        self._tmp = tmp
+        self._profiles_backup = settings_service.API_PROFILES_PATH
+        profiles_path = Path(tmp.name) / "api_profiles.json"
+        profiles_path.write_text(json.dumps({"hud": [], "workspace": [], "vision": []}),
+                                 encoding="utf-8")
+        settings_service.API_PROFILES_PATH = profiles_path
+        settings_service._profiles_cache = None
+
+        self.client = server_service.app.test_client()
+        self.events = hud_events.register_subscriber()
+        self.addCleanup(hud_events.unregister_subscriber, self.events)
+
+    def tearDown(self):
+        self.settings_service.API_PROFILES_PATH = self._profiles_backup
+        self.settings_service._profiles_cache = None
+        self._tmp.cleanup()
+
+    def _add(self, surface, label):
+        res = self.client.post("/api/control/api_profiles", json={
+            "action": "add", "surface": surface, "provider": "groq",
+            "api_key": "gsk_" + label.replace(" ", "_").lower() + "_key_123",
+            "label": label,
+        })
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+        return self.client.get("/api/control/state").get_json()["api_profiles"][surface][-1]["id"]
+
+    def _drain(self, wanted):
+        found = []
+        while True:
+            try:
+                evt = self.events.get_nowait()
+            except Exception:
+                break
+            if evt.get("type") == wanted:
+                found.append(evt)
+        return found
+
+    def _rot(self, wanted_profile_ids):
+        """Patch agent_service._run_profile: keys map to wanted outcomes."""
+        from services import agent_service as ag
+        outcomes = {pid: mock.Mock(side_effect=RuntimeError("429 rate limited"))
+                    for pid in wanted_profile_ids}
+        return ag, outcomes
+
+    def test_17_profiles_endpoint_lists_workspace_stack(self):
+        self._add("workspace", "WS Alpha")
+        self._add("workspace", "WS Beta")
+        self._add("hud", "HUD only")
+        data = self.client.get("/api/profiles").get_json()
+        self.assertEqual(data["surface"], "workspace")
+        self.assertEqual(data["count"], 2)
+        labels = [p["label"] for p in data["profiles"]]
+        self.assertEqual(labels, ["WS Alpha", "WS Beta"])
+        for profile in data["profiles"]:
+            self.assertNotIn("api_key", profile)
+            self.assertIn("key_hint", profile)
+        self.assertEqual(
+            self.client.get("/api/profiles?surface=bogus").status_code, 400)
+
+    def test_18_explicit_profile_tried_first_without_reordering(self):
+        from types import SimpleNamespace
+        from services import agent_service as ag
+
+        first = self._add("workspace", "WS One")
+        self._add("workspace", "WS Two")
+
+        def _resp(text):
+            return SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=text, tool_calls=None))])
+
+        first_client = mock.Mock()
+        first_client.chat.completions.create.return_value = _resp("first ok")
+        second_client = mock.Mock()
+        second_client.chat.completions.create.return_value = _resp("second ok")
+        clients = {}
+        for entry in ag._profile_chain("workspace"):
+            clients[entry["api_key"]] = first_client if entry["id"] == first else second_client
+
+        meta = {}
+        with mock.patch.object(ag, "_client_for",
+                               side_effect=lambda p, k, b=None: clients.get(k)):
+            resp, provider = ag.call_with_rotation(
+                "workspace", messages=[{"role": "user", "content": "hi"}],
+                profile_id=first, meta_out=meta)
+        self.assertEqual(resp.choices[0].message.content, "first ok")
+        # The requested profile answered; nothing fell back, nothing reordered.
+        self.assertFalse(meta.get("fallback"))
+        self.assertEqual(meta.get("attempted_profile_id"), first)
+        self.assertEqual(meta.get("active_profile_id"), first)
+        second_client.chat.completions.create.assert_not_called()
+        # Saved priority order untouched: #1 is still the first store entry.
+        chain = ag._profile_chain("workspace")
+        self.assertEqual([e["id"] for e in chain][0], first)
+
+    def test_19_429_on_selected_profile_falls_back_with_metadata(self):
+        from types import SimpleNamespace
+        from services import agent_service as ag
+
+        first = self._add("workspace", "WS Rate Limited")
+        second = self._add("workspace", "WS Healthy")
+
+        def _resp(text):
+            return SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=text, tool_calls=None))])
+
+        rate_client = mock.Mock()
+        rate_client.chat.completions.create.side_effect = RuntimeError("429 rate limited")
+        ok_client = mock.Mock()
+        ok_client.chat.completions.create.return_value = _resp("healthy answer")
+        clients = {}
+        for entry in ag._profile_chain("workspace"):
+            clients[entry["api_key"]] = rate_client if entry["id"] == first else ok_client
+
+        meta = {}
+        with mock.patch.object(ag, "_client_for",
+                               side_effect=lambda p, k, b=None: clients.get(k)):
+            resp, provider = ag.call_with_rotation(
+                "workspace", messages=[{"role": "user", "content": "hi"}],
+                profile_id=first, meta_out=meta)
+        self.assertEqual(resp.choices[0].message.content, "healthy answer")
+        self.assertTrue(meta.get("fallback"))
+        self.assertEqual(meta.get("attempted_profile_id"), first)
+        self.assertEqual(meta.get("active_profile_id"), second)
+        self.assertIn("429", str(meta.get("fallback_reason")))
+        rate_client.chat.completions.create.assert_called_once()
+        # Store order unchanged: the rate-limited profile is still #1.
+        chain = ag._profile_chain("workspace")
+        self.assertEqual([e["id"] for e in chain], [first, second])
+
+    def test_20_stream_emits_model_metadata_and_done_frame(self):
+        from types import SimpleNamespace
+
+        session = chat_store.create_session()
+        self._add("workspace", "WS Stream")
+
+        def stream_with_meta(user_input, is_expanded=False, surface="pill", profile_id=None):
+            yield {"type": "status", "data": "warming up"}
+            yield {"type": "model", "data": {
+                "attempted_profile_id": profile_id,
+                "attempted_model": "WS Stream model",
+                "active_profile_id": profile_id,
+                "active_model": "WS Stream model",
+                "fallback": False,
+            }}
+            yield {"type": "token", "data": "Hi "}
+            yield {"type": "token", "data": "there."}
+            yield {"type": "final", "data": "Hi there."}
+
+        with mock.patch.object(server_service, "process_agent_command_stream",
+                               side_effect=stream_with_meta):
+            resp = self.client.post("/stream_command", json={
+                "command": "hello",
+                "session_id": session["id"],
+                "source": "workspace",
+                "profile_id": "ws-stream-profile",
+            })
+            body = resp.get_data(as_text=True)
+        self.assertEqual(resp.status_code, 200)
+        # Dual emission: legacy JSON frames AND named Workbench frames.
+        self.assertIn('"type": "model"', body)
+        self.assertIn("event: model", body)
+        self.assertIn("event: token", body)
+        self.assertIn("event: thinking", body)
+        self.assertIn("event: done", body)
+        self.assertIn("WS Stream model", body)
+
+    def test_21_stale_profile_id_falls_back_to_chain(self):
+        from types import SimpleNamespace
+        from services import agent_service as ag
+
+        only = self._add("workspace", "WS Only")
+
+        def _resp(text):
+            return SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=text, tool_calls=None))])
+
+        ok_client = mock.Mock()
+        ok_client.chat.completions.create.return_value = _resp("chain ok")
+        clients = {entry["api_key"]: ok_client for entry in ag._profile_chain("workspace")}
+
+        meta = {}
+        with mock.patch.object(ag, "_client_for",
+                               side_effect=lambda p, k, b=None: clients.get(k)):
+            resp, provider = ag.call_with_rotation(
+                "workspace", messages=[{"role": "user", "content": "hi"}],
+                profile_id="deleted-or-disabled-id", meta_out=meta)
+        self.assertEqual(resp.choices[0].message.content, "chain ok")
+        self.assertTrue(meta.get("fallback"))
+        self.assertEqual(meta.get("active_profile_id"), only)
+        ok_client.chat.completions.create.assert_called_once()
 
 
 if __name__ == "__main__":

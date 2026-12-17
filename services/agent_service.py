@@ -201,27 +201,77 @@ def _profile_chain(surface: str) -> list[dict]:
     return chain
 
 
+def _entry_model(entry: dict) -> str:
+    return (entry.get("model") or _default_model(entry.get("provider")) or "")
+
+
 def call_with_rotation(surface: str, messages: list[dict], stream: bool = False,
-                       tools: list | None = None, max_tokens: int | None = None):
+                       tools: list | None = None, max_tokens: int | None = None,
+                       profile_id: str | None = None,
+                       meta_out: dict | None = None):
     """Surface-aware execution.
 
     Iterates enabled surface API profiles in priority order (#1 -> #2 -> ...),
     rotating to the next entry on HTTP 429/401/403 (and any failure). Workspace
     falls back to enabled hud entries when all workspace entries fail. If no
     profiles are configured at all, falls back to the legacy .env key pools.
+
+    When ``profile_id`` is supplied, that enabled profile is attempted first
+    (locally reordered; the saved priority order is never mutated) and the
+    remaining chain is used for automatic fallback. ``meta_out`` (optional) is
+    filled with attempted/active model metadata for the frontend.
     Returns (response_or_stream, provider_used). Never logs raw key material.
     """
+    meta = meta_out if meta_out is not None else {}
+    meta.clear()
+    meta.update({"requested_profile_id": profile_id or None, "fallback": False})
+
     chain = _profile_chain(surface)
+    preferred = None
+    if profile_id:
+        for candidate in chain:
+            if candidate.get("id") == profile_id:
+                preferred = candidate
+                break
+        if preferred is not None:
+            chain = [preferred] + [e for e in chain if e.get("id") != profile_id]
+
     if chain:
+        if profile_id and preferred is None:
+            attempted = chain[0]
+            meta["attempted_profile_id"] = profile_id
+            meta["attempted_model"] = profile_id
+        else:
+            attempted = preferred if preferred is not None else chain[0]
+            meta["attempted_profile_id"] = attempted.get("id")
+            meta["attempted_model"] = _entry_model(attempted)
+
+        first_failure: str | None = None
         last_err: Exception | None = None
         for entry in chain:
             try:
-                return _run_profile(entry, messages, stream, tools, max_tokens), entry.get("provider")
+                response = _run_profile(entry, messages, stream, tools, max_tokens)
+                meta.update({
+                    "active_profile_id": entry.get("id"),
+                    "active_model": _entry_model(entry),
+                    "provider": entry.get("provider"),
+                })
+                if profile_id and preferred is None:
+                    meta["fallback"] = True
+                    meta["fallback_reason"] = "selected profile is disabled or missing"
+                elif entry.get("id") != attempted.get("id"):
+                    meta["fallback"] = True
+                    meta["fallback_reason"] = first_failure or "selected profile unavailable"
+                return response, entry.get("provider")
             except Exception as e:
                 last_err = e
                 status = _status_of(e)
+                label = entry.get("label") or entry.get("id")
+                if entry.get("id") == attempted.get("id") and first_failure is None:
+                    first_failure = (f"HTTP {status} on {label}" if status
+                                     else f"{label} failed")
                 print(f"[Profile Rotation] {entry.get('surface')} profile "
-                      f"'{entry.get('label') or entry.get('id')}' failed (HTTP {status}).")
+                      f"'{label}' failed (HTTP {status}).")
                 continue  # rotate to the next profile in priority order
         raise RuntimeError(f"All API profiles failed for surface '{surface}': {last_err}")
 
@@ -240,7 +290,18 @@ def call_with_rotation(surface: str, messages: list[dict], stream: bool = False,
             for key in (settings_service.get_key_pool("gemini") or [""]):
                 _gemini_key[0] = key
                 try:
-                    return _gemini_completion(messages, stream, max_tokens, model), "gemini"
+                    response = _gemini_completion(messages, stream, max_tokens, model)
+                    meta.update({
+                        "attempted_profile_id": profile_id,
+                        "attempted_model": profile_id or f"#1 {primary_model}",
+                        "active_profile_id": None,
+                        "active_model": model,
+                        "provider": "gemini",
+                        "fallback": bool(profile_id) or provider != chain[0],
+                        "fallback_reason": ("no configured profiles; using .env pool"
+                                            if profile_id else None),
+                    })
+                    return response, "gemini"
                 except Exception as e:
                     last_err = e
                     print(f"[Provider Rotation] gemini key attempt failed: {_status_of(e)}")
@@ -265,7 +326,18 @@ def call_with_rotation(surface: str, messages: list[dict], stream: bool = False,
                 kwargs["tools"] = tools
                 kwargs["tool_choice"] = "auto"
             try:
-                return client.chat.completions.create(**kwargs), provider
+                response = client.chat.completions.create(**kwargs)
+                meta.update({
+                    "attempted_profile_id": profile_id,
+                    "attempted_model": profile_id or f"#1 {primary_model}",
+                    "active_profile_id": None,
+                    "active_model": model,
+                    "provider": provider,
+                    "fallback": bool(profile_id) or provider != chain[0],
+                    "fallback_reason": ("no configured profiles; using .env pool"
+                                        if profile_id else None),
+                })
+                return response, provider
             except Exception as e:
                 last_err = e
                 status = _status_of(e)
@@ -519,12 +591,14 @@ TOOL_MAP: dict[str, Callable[..., str]] = {
 
 
 def process_agent_command_stream(user_input: str, is_expanded: bool = False,
-                                 surface: str = "pill") -> Generator[dict[str, Any], None, None]:
+                                 surface: str = "pill",
+                                 profile_id: str | None = None) -> Generator[dict[str, Any], None, None]:
     """
     Stream tokens from the surface-routed provider (with key rotation and
     fallback), or route to screen vision.
     Yields events:
       {"type": "status", "data": "..."}
+      {"type": "model", "data": {attempted_model, active_model, fallback_reason, ...}}
       {"type": "token", "data": "..."}
       {"type": "tool_start", "data": "..."}
       {"type": "final", "data": "..."}
@@ -581,13 +655,18 @@ def process_agent_command_stream(user_input: str, is_expanded: bool = False,
 
     try:
         # Step 1: Detect if a system tool needs execution
+        model_meta: dict[str, Any] = {}
         initial_response, provider_used = call_with_rotation(
             surface,
             messages=messages_to_send,
             stream=False,
             tools=TOOLS,
             max_tokens=(config.GROQ_MAX_TOKENS_EXPANDED if is_expanded else config.GROQ_MAX_TOKENS),
+            profile_id=profile_id,
+            meta_out=model_meta,
         )
+        if model_meta:
+            yield {"type": "model", "data": dict(model_meta)}
         response_message = initial_response.choices[0].message
 
         # Execute mapped tools if requested by model
@@ -688,12 +767,17 @@ def process_agent_command_stream(user_input: str, is_expanded: bool = False,
             return
 
         # Step 2: Stream response tokens with zero latency
+        stream_meta: dict[str, Any] = {}
         stream_response, provider_used = call_with_rotation(
             surface,
             messages=messages_to_send,
             stream=True,
             max_tokens=(config.GROQ_MAX_TOKENS_EXPANDED if is_expanded else config.GROQ_MAX_TOKENS),
+            profile_id=profile_id,
+            meta_out=stream_meta,
         )
+        if stream_meta:
+            yield {"type": "model", "data": dict(stream_meta)}
 
         full_content: list[str] = []
         for chunk in stream_response:
@@ -713,10 +797,12 @@ def process_agent_command_stream(user_input: str, is_expanded: bool = False,
         yield {"type": "final", "data": err_msg}
 
 
-def process_agent_command(user_input: str, is_expanded: bool = False, surface: str = "pill") -> str:
+def process_agent_command(user_input: str, is_expanded: bool = False,
+                          surface: str = "pill", profile_id: str | None = None) -> str:
     """Synchronous convenience wrapper over the streaming generator."""
     final_text = ""
-    for event in process_agent_command_stream(user_input, is_expanded=is_expanded, surface=surface):
+    for event in process_agent_command_stream(user_input, is_expanded=is_expanded,
+                                              surface=surface, profile_id=profile_id):
         if event["type"] == "final":
             final_text = event["data"]
     return final_text

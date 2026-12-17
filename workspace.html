@@ -6,12 +6,13 @@
     <title>L.E.O. — Workspace</title>
     <link rel="stylesheet" href="/static/workspace.css" />
 </head>
-<body>
+<body data-state="idle">
+    <div class="state-horizon" id="state-horizon" aria-hidden="true"></div>
 
     <!-- ================= Frameless titlebar (full width, 44px) ================= -->
     <header class="titlebar" id="titlebar" data-tauri-drag-region>
         <div class="tb-left" data-tauri-drag-region>
-            <button class="tb-icon" id="sidebar-toggle" title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded="true">
+            <button class="tb-icon" id="sidebar-toggle" title="Toggle sidebar (Ctrl+B)" aria-label="Toggle sidebar" aria-expanded="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/>
                     <path d="M9.5 4.5v15"/>
@@ -25,6 +26,7 @@
         <div class="tb-center" data-tauri-drag-region aria-hidden="true"></div>
 
         <div class="tb-right">
+            <button class="tb-action" id="btn-studio" title="Toggle Artifact Studio">Studio</button>
             <button class="tb-action" id="btn-export" title="Export this thread as Markdown">Export .md</button>
             <button class="tb-action" id="btn-control-top" title="Open Mothership Control Panel">Control Panel</button>
             <div class="caption-group">
@@ -46,13 +48,18 @@
         <aside class="sidebar" id="sidebar">
             <div class="side-head">
                 <div class="brand">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                        <circle cx="12" cy="12" r="9" stroke-dasharray="41 15.7" stroke-linecap="round"/>
-                        <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>
-                    </svg>
+                    <div class="brand-core" aria-hidden="true">
+                        <svg class="leo-core-svg" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <circle class="core-ring core-ring-outer" cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.2" stroke-dasharray="38 18" stroke-linecap="round"/>
+                            <circle class="core-ring core-ring-mid" cx="12" cy="12" r="6.2" stroke="currentColor" stroke-width="1" stroke-dasharray="10 6 4 6" stroke-linecap="round" opacity="0.8"/>
+                            <circle class="core-ring core-ring-inner" cx="12" cy="12" r="3.8" stroke="currentColor" stroke-width="0.9" opacity="0.45"/>
+                            <circle class="core-dot" cx="12" cy="12" r="2.1" fill="currentColor"/>
+                            <path class="core-cross" d="M12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" opacity="0.55"/>
+                        </svg>
+                    </div>
                     <div>
                         <div class="name">L.E.O.</div>
-                        <div class="sub">OBSIDIAN STUDIO</div>
+                        <div class="sub">NEURAL WORKBENCH</div>
                     </div>
                 </div>
                 <button class="btn-new" id="btn-new" title="New thread (Ctrl+N)">
@@ -60,33 +67,161 @@
                 </button>
             </div>
             <div class="side-search">
-                <input id="chat-search" type="text" placeholder="Search threads…  (Ctrl K)" autocomplete="off" spellcheck="false" />
+                <input id="chat-search" type="text" placeholder="Filter threads…" autocomplete="off" spellcheck="false" />
             </div>
             <div class="threads" id="threads"></div>
             <div class="side-foot">
                 <button class="btn-control" id="btn-control">Mothership Control Panel</button>
-                <div class="core-status"><span class="core-dot"></span> Core Online</div>
+                <div class="core-status"><span class="core-dot-status"></span> Core Online</div>
             </div>
         </aside>
 
         <!-- ================= Main stage ================= -->
         <main class="stage">
-            <div class="messages" id="messages"></div>
+            <div class="stage-main">
+                <div class="messages" id="messages">
+                    <div class="thread-minimap" id="thread-minimap" aria-label="Thread minimap"></div>
+                </div>
 
-            <div class="composer-wrap">
-                <div class="composer">
-                    <textarea id="input" rows="1" placeholder="Message L.E.O. — ask anything"></textarea>
-                    <div class="composer-row">
-                        <span class="kbd-hint"><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline</span>
-                        <label class="read-toggle">
-                            <input type="checkbox" id="read-aloud" /> Read replies aloud
-                        </label>
-                        <button class="cbtn mic" id="btn-mic" title="Hold to talk (push-to-talk)">Mic</button>
-                        <button class="cbtn send" id="btn-send">Send</button>
+                <div class="composer-wrap">
+                    <button class="jump-latest" id="jump-latest" type="button" aria-hidden="true" tabindex="-1">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M12 5v14"/><path d="m6 13 6 6 6-6"/>
+                        </svg>
+                        <span>Jump to latest</span>
+                    </button>
+
+                    <div class="composer">
+                        <div class="slash-menu" id="slash-menu" role="listbox" aria-label="Prompt presets" aria-hidden="true">
+                            <div class="slash-menu-head">Prompt presets</div>
+                            <button type="button" class="slash-item" role="option" data-slash="/explain" data-prompt="Explain this step by step from first principles. Keep it clear, structured, and practical: ">
+                                <span class="slash-cmd">/explain</span><span class="slash-desc">Step-by-step breakdown</span>
+                            </button>
+                            <button type="button" class="slash-item" role="option" data-slash="/code" data-prompt="Write production-ready code for the following. Include clean structure, edge-case handling, and brief usage notes: ">
+                                <span class="slash-cmd">/code</span><span class="slash-desc">Production-ready implementation</span>
+                            </button>
+                            <button type="button" class="slash-item" role="option" data-slash="/debug" data-prompt="Debug this issue with a root-cause analysis. Explain why it happens, then give the fix: ">
+                                <span class="slash-cmd">/debug</span><span class="slash-desc">Root-cause analysis</span>
+                            </button>
+                            <button type="button" class="slash-item" role="option" data-slash="/compare" data-prompt="Compare the following options in a structured table with columns for strengths, limits, and best fit: ">
+                                <span class="slash-cmd">/compare</span><span class="slash-desc">Structured comparison table</span>
+                            </button>
+                        </div>
+
+                        <div class="composer-top">
+                            <div class="mode-chips" id="mode-chips" aria-label="Prompt mode">
+                                <button type="button" class="mode-chip active" data-mode="standard">Standard</button>
+                                <button type="button" class="mode-chip" data-mode="architect">Architect</button>
+                                <button type="button" class="mode-chip" data-mode="code">Code</button>
+                                <button type="button" class="mode-chip" data-mode="debug">Debug</button>
+                                <button type="button" class="mode-chip" data-mode="concise">Concise</button>
+                            </div>
+                            <div class="input-stats" id="input-stats">0 chars · ~0 tokens</div>
+                        </div>
+
+                        <textarea id="input" rows="1" placeholder="Message L.E.O. — ask anything"></textarea>
+                        <div class="composer-row">
+                            <button type="button" class="model-pill" id="model-pill" aria-haspopup="listbox" aria-expanded="false" title="Model: Auto (priority rotation)">
+                                <span class="dot" aria-hidden="true"></span>
+                                <span class="label">Auto · #1</span>
+                                <span class="chev" aria-hidden="true">▼</span>
+                            </button>
+                            <span class="kbd-hint"><kbd>Ctrl</kbd>+<kbd>K</kbd> command palette · <kbd>Ctrl</kbd>+<kbd>/</kbd> shortcuts</span>
+                            <label class="read-toggle">
+                                <input type="checkbox" id="read-aloud" /> Read replies aloud
+                            </label>
+                            <button class="cbtn mic" id="btn-mic" title="Hold to talk (push-to-talk)">
+                                <span class="mic-bars" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+                                <span class="mic-label">Mic</span>
+                            </button>
+                            <button class="cbtn send" id="btn-send">Send</button>
+                        </div>
+                        <div class="model-popover" id="model-popover" role="listbox" aria-label="Select model" aria-hidden="true"></div>
                     </div>
                 </div>
             </div>
+
+            <div class="ws-toast" id="ws-toast" role="status" aria-live="polite">
+        <span class="wt-bar" aria-hidden="true"></span>
+        <div><div class="wt-title"></div><div class="wt-body"></div></div>
+    </div>
+
+    <!-- ================= Artifact Studio ================= -->
+            <aside class="studio-panel" id="studio-panel" aria-hidden="true">
+                <div class="studio-head">
+                    <div>
+                        <div class="studio-kicker">Artifact Studio</div>
+                        <div class="studio-title">Live Preview & Code</div>
+                    </div>
+                    <button class="modal-close" id="studio-close" type="button" aria-label="Close studio">
+                        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.4 2.4l5.2 5.2M7.6 2.4L2.4 7.6" stroke="currentColor" stroke-width="1.2"/></svg>
+                    </button>
+                </div>
+                <div class="studio-controls">
+                    <select id="studio-select" class="studio-select" aria-label="Select artifact"></select>
+                    <div class="studio-tabs">
+                        <button type="button" class="studio-tab active" id="studio-tab-code" data-tab="code">Code</button>
+                        <button type="button" class="studio-tab" id="studio-tab-preview" data-tab="preview">Live Preview</button>
+                    </div>
+                </div>
+                <div class="studio-toolbar">
+                    <span class="studio-badge" id="studio-lang">—</span>
+                    <span class="studio-meta" id="studio-meta">0 lines · 0 chars</span>
+                    <div class="studio-actions">
+                        <button type="button" class="code-wrap-toggle" id="studio-wrap">Wrap</button>
+                        <button type="button" class="code-copy" id="studio-copy">Copy</button>
+                        <button type="button" class="code-copy" id="studio-download">Download</button>
+                    </div>
+                </div>
+                <div class="studio-body">
+                    <div class="studio-code-view" id="studio-code-view">
+                        <pre class="code-pre studio-pre" id="studio-pre"><code id="studio-code"></code></pre>
+                    </div>
+                    <div class="studio-preview-view" id="studio-preview-view" hidden>
+                        <iframe id="studio-preview" class="studio-iframe" sandbox="allow-scripts" title="Live preview"></iframe>
+                    </div>
+                    <div class="studio-empty" id="studio-empty">No code artifacts in this thread yet. Ask L.E.O. for code, or click <strong>Open in Studio ↗</strong> on a code block.</div>
+                </div>
+            </aside>
         </main>
+    </div>
+
+    <!-- ================= Command Palette ================= -->
+    <div class="modal-overlay" id="command-palette" aria-hidden="true">
+        <div class="modal-card cmdk-card" role="dialog" aria-modal="true" aria-label="Command palette">
+            <div class="cmdk-input-wrap">
+                <svg class="cmdk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16.2 16.2 4.3 4.3"/></svg>
+                <input id="cmdk-input" class="cmdk-input" type="text" placeholder="Search actions, modes, or threads…" autocomplete="off" spellcheck="false" />
+                <span class="cmdk-kbd">Esc</span>
+            </div>
+            <div class="cmdk-results" id="cmdk-results"></div>
+            <div class="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> run</span><span><kbd>Esc</kbd> close</span></div>
+        </div>
+    </div>
+
+    <!-- ================= Shortcuts modal ================= -->
+    <div class="modal-overlay" id="shortcuts-modal" aria-hidden="true">
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
+            <div class="modal-head">
+                <div>
+                    <div class="modal-kicker">Workspace</div>
+                    <h2 class="modal-title" id="shortcuts-title">Keyboard shortcuts</h2>
+                </div>
+                <button class="modal-close" id="shortcuts-close" type="button" aria-label="Close shortcuts">
+                    <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.4 2.4l5.2 5.2M7.6 2.4L2.4 7.6" stroke="currentColor" stroke-width="1.2"/></svg>
+                </button>
+            </div>
+            <div class="shortcut-list">
+                <div class="shortcut-row"><span class="shortcut-label">Command palette</span><span class="shortcut-keys"><kbd>Ctrl</kbd> + <kbd>K</kbd></span></div>
+                <div class="shortcut-row"><span class="shortcut-label">New thread</span><span class="shortcut-keys"><kbd>Ctrl</kbd> + <kbd>N</kbd></span></div>
+                <div class="shortcut-row"><span class="shortcut-label">Toggle sidebar</span><span class="shortcut-keys"><kbd>Ctrl</kbd> + <kbd>B</kbd></span></div>
+                <div class="shortcut-row"><span class="shortcut-label">Show shortcuts</span><span class="shortcut-keys"><kbd>Ctrl</kbd> + <kbd>/</kbd></span></div>
+                <div class="shortcut-row"><span class="shortcut-label">Stop / close / dismiss</span><span class="shortcut-keys"><kbd>Esc</kbd></span></div>
+                <div class="shortcut-row"><span class="shortcut-label">Send message</span><span class="shortcut-keys"><kbd>Enter</kbd></span></div>
+                <div class="shortcut-row"><span class="shortcut-label">New line</span><span class="shortcut-keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></span></div>
+                <div class="shortcut-row"><span class="shortcut-label">Slash presets</span><span class="shortcut-keys">Type <kbd>/</kbd> in empty composer</span></div>
+            </div>
+        </div>
     </div>
 
     <script src="/static/workspace.js"></script>

@@ -277,8 +277,39 @@ def _record_turn(session_id: str, role: str, content: str, source: str) -> None:
         print(f"[Chat Store] persist failed ({role}): {e}")
 
 
+def _named_sse_frame(event: dict) -> str:
+    """Render one agent event as a named SSE frame for the Workbench parser.
+
+    Mapping (Workbench reads named events with {text|tool|message} payloads):
+      token      -> event: token     {"text": ...}
+      status     -> event: thinking  {}
+      tool_start -> event: action    {"tool": ...}
+      model      -> event: model     {attempted_model, active_model, ...}
+      final      -> nothing (done frame is emitted once, after the stream)
+    """
+    etype = event.get("type")
+    data = event.get("data")
+    if etype == "token":
+        payload = {"text": data}
+        name = "token"
+    elif etype == "status":
+        payload = {}
+        name = "thinking"
+    elif etype == "tool_start":
+        label = str(data or "")
+        tool = label.replace("Executing system tool: ", "").strip(" .") or "tool"
+        payload = {"tool": tool}
+        name = "action"
+    elif etype == "model":
+        return f"event: model\ndata: {json.dumps(data or {})}\n\n"
+    else:
+        return ""
+    return f"event: {name}\ndata: {json.dumps(payload)}\n\n"
+
+
 def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_response: bool = True,
-                   mutate_state: bool = True, surface: str = "pill") -> str:
+                   mutate_state: bool = True, surface: str = "pill",
+                   profile_id: Optional[str] = None) -> str:
     """Core intent dispatcher: routes commands to agent reasoning, audio speech, or local lifecycle actions.
 
     expanded: HUD state for this turn (True = 1280x800 expanded, structured
@@ -289,6 +320,7 @@ def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_respon
     (Workspace turns are independent and must not hijack THINKING/SPEAKING).
     surface: routing surface ("pill" | "workspace") that selects the
     provider/model/fallback chain used by the agent.
+    profile_id: optional preferred API profile (Workbench model selector).
     """
     global window_instance, is_expanded
     if expanded is None:
@@ -382,7 +414,8 @@ def execute_intent(user_text: str, expanded: Optional[bool] = None, speak_respon
 
     # Execute intelligent command via the surface-routed provider
     print(f"[Orchestrator] Dispatching to {surface} agent: \"{user_text}\"")
-    response_text = process_agent_command(user_text, is_expanded=expanded, surface=surface)
+    response_text = process_agent_command(user_text, is_expanded=expanded,
+                                          surface=surface, profile_id=profile_id)
     print(f"[Orchestrator] Agent generated response ({len(response_text)} chars): \"{response_text[:80]}...\"")
 
     if mutate_state:
@@ -475,8 +508,10 @@ def stream_command():
 
     source = (data.get('source') or 'pill').strip()
     explicit_session = data.get('session_id')
-    # Only Workspace turns (or an explicitly selected thread) touch chat_store.
-    sync_chat = source == 'workspace' or bool(explicit_session)
+    # Island Pill inline chat opts into thread persistence with persist=True.
+    persist_flag = bool(data.get('persist'))
+    # Only Workspace turns (or an explicitly selected/persisted thread) touch chat_store.
+    sync_chat = source == 'workspace' or bool(explicit_session) or persist_flag
     session_id = explicit_session or (
         chat_store.get_or_create_active_session()['id'] if sync_chat else None
     )
@@ -491,6 +526,8 @@ def stream_command():
         expanded = True
     else:
         expanded = bool(is_expanded if expanded_flag is None else expanded_flag)
+    # Neural Workbench model selector: optional preferred profile id.
+    profile_id = (str(data.get('profile_id') or '').strip() or None)
     read_all = any(p in user_text.lower() for p in _READ_ALL_PHRASES)
     # Workspace speak:true reads the full reply (no summary truncation).
     summary_only = (
@@ -508,11 +545,14 @@ def stream_command():
             user_text, expanded=expanded, speak_response=speak_flag,
             mutate_state=mutate_state,
             surface='workspace' if source == 'workspace' else 'pill',
+            profile_id=profile_id,
         )
         if sync_chat:
             _record_turn(session_id, 'assistant', resp or '', source)
         def single_event():
-            yield f"data: {json.dumps({'type': 'final', 'data': resp})}\n\n"
+            payload = {'type': 'final', 'data': resp}
+            yield f"data: {json.dumps(payload)}\n\n"
+            yield f"event: done\ndata: {json.dumps({'full_text': resp or ''})}\n\n"
         return Response(single_event(), mimetype='text/event-stream')
 
     def generate_events() -> Generator[str, None, None]:
@@ -563,6 +603,7 @@ def stream_command():
                 user_text,
                 is_expanded=expanded,
                 surface='workspace' if source == 'workspace' else 'pill',
+                profile_id=profile_id,
             ):
                 if event["type"] == "token":
                     if t_first_token is None:
@@ -582,7 +623,10 @@ def stream_command():
                         first_chunk_pending = False
                         _feed_sentence(s)
 
+                # Dual emission: unnamed `data:` frames for the legacy/pill
+                # parser plus named `event:` frames for the Workbench parser.
                 yield f"data: {json.dumps(event)}\n\n"
+                yield _named_sse_frame(event)
 
             t_gen_done = time.monotonic()
             if t_first_token is not None:
@@ -634,6 +678,8 @@ def stream_command():
         complete_response = "".join(full_response_parts)
         if complete_response:
             _lat_log("response complete", t_cmd)
+        # Workbench parser: explicit terminal frames.
+        yield f"event: done\ndata: {json.dumps({'full_text': complete_response or ''})}\n\n"
 
     return Response(generate_events(), mimetype='text/event-stream')
 
@@ -652,10 +698,26 @@ def trigger_vision():
     state_machine.transition_to(AssistantState.PROCESSING, "vision_triggered")
 
     def run_vision_task() -> None:
-        b64_img = capture_screen_b64()
-        analysis = analyze_screen_with_gemini(custom_prompt, b64_img=b64_img)
-        state_machine.update_dialogue(leo_text=analysis)
-        speak(analysis, non_blocking=True)
+        try:
+            b64_img = capture_screen_b64()
+            analysis = analyze_screen_with_gemini(custom_prompt, b64_img=b64_img)
+            state_machine.update_dialogue(leo_text=analysis)
+            publish_hud_event("vision_result", {
+                "ok": True,
+                "text": (analysis or "")[:600],
+                "chars": len(analysis or ""),
+            })
+            speak(analysis, non_blocking=True)
+        except Exception as exc:
+            publish_hud_event("vision_result", {
+                "ok": False,
+                "error": str(exc)[:200] or "Vision analysis failed.",
+            })
+            try:
+                state_machine.transition_to(AssistantState.IDLE, "vision_failed")
+            except Exception:
+                pass
+            print(f"[Vision Error]: {exc}")
 
     threading.Thread(target=run_vision_task, daemon=True).start()
     return jsonify({"status": "processing", "message": "Vision capture initiated"})
@@ -665,6 +727,29 @@ def trigger_vision():
 def get_hud_status():
     """Poll endpoint used by frontend to sync animation state and dialogue."""
     return jsonify(state_machine.get_snapshot())
+
+
+# ==============================================================================
+# NEURAL WORKBENCH — read-only Workspace model stack for the model selector
+# ==============================================================================
+
+@app.route('/api/profiles', methods=['GET'])
+def api_profiles_workspace():
+    """Enabled Workspace-stack profiles (masked; no key material) for the
+    Neural Workbench model selector. Optional ?surface= override."""
+    surface = (request.args.get('surface') or 'workspace').strip().lower()
+    if surface not in ('workspace', 'hud', 'vision'):
+        return jsonify({"error": "Unknown surface."}), 400
+    try:
+        profiles = settings_service.get_api_profiles_masked().get(surface, [])
+    except Exception:
+        profiles = []
+    enabled = [p for p in profiles if p.get("enabled", True)]
+    return jsonify({
+        "surface": surface,
+        "profiles": enabled,
+        "count": len(enabled),
+    })
 
 
 # ==============================================================================

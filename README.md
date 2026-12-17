@@ -26,6 +26,7 @@ All surfaces are served by a single Flask process bound to `127.0.0.1:5000`, sha
 
 - Frameless full-screen studio **isolated from Island Pill state and chatter** (workspace turns never mutate the pill HUD state or pollute pill history).
 - Slide-out **Artifact & Live Preview Studio**, `Ctrl+K` Command Palette, thread jump minimap, prompt mode chips, and Markdown/CSV export over multi-thread SQLite history.
+- **Model selector**: composer pill to pin a preferred Workspace API profile (or Auto priority rotation) with last-choice persistence (`localStorage`), automatic `429` fallback with a toast, keyboard-navigable popover, Command Palette entries, and live sync with Control Panel stack edits (`GET /api/profiles`, `profile_id` on `/stream_command`).
 
 ---
 
@@ -187,7 +188,7 @@ python -m unittest test_voice_v1
 | :--- | :--- |
 | **UI & HUD** | `GET /`, `GET /crest`, `GET /hud`, `GET /get_hud_status`, `GET /hud_events`, `GET /api/media`, `POST /resize_hud` |
 | **AI, Voice & Vision** | `POST /process_command`, `POST /stream_command`, `POST /ptt_start`, `POST /ptt_stop`, `POST /trigger_vision` |
-| **Workspace & Chats** | `GET /workspace`, `GET/POST /api/chats`, `GET/PATCH/DELETE /api/chats/<session_id>` |
+| **Workspace & Chats** | `GET /workspace`, `GET/POST /api/chats`, `GET/PATCH/DELETE /api/chats/<session_id>`, `GET /api/profiles` |
 | **Control Panel** | `GET /control`, `GET /api/control/state`, `POST /api/control/settings`, `POST /api/control/test_voice`, `POST /api/control/fleet`, `POST /api/control/keys`, `POST /api/control/api_profiles` |
 | **Quick Actions** | `GET /quick_actions/catalog`, `POST /quick_actions/execute` |
 | **Productivity** | `GET/POST /tasks`, `POST /tasks/<id>/complete`, `POST /tasks/<id>/reopen`, `DELETE /tasks/<id>`, `GET/POST /reminders`, `DELETE /reminders/<id>`, `GET /activity`, `POST /activity/clear`, `POST /activity/focus` |
