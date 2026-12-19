@@ -8,61 +8,9 @@ const $ = (id) => document.getElementById(id);
 const messagesEl = $('messages');
 const threadsEl = $('threads');
 const inputEl = $('input');
-    const sendBtn = $('btn-send');
-
-    // Model selector wiring
-    if (modelPill) {
-        modelPill.addEventListener('click', (e) => {
-            e.stopPropagation();
-            if (isModelPopoverOpen()) closeModelPopover(); else openModelPopover();
-        });
-        modelPill.addEventListener('keydown', (e) => {
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                e.preventDefault();
-                if (!isModelPopoverOpen()) { openModelPopover(); return; }
-                const count = 1 + modelProfiles.length;
-                modelPopoverIndex = (modelPopoverIndex + (e.key === 'ArrowDown' ? 1 : -1) + count) % count;
-                updateModelPopoverActive();
-            } else if (e.key === 'Enter') {
-                e.preventDefault();
-                if (!isModelPopoverOpen()) { openModelPopover(); return; }
-                const items = ['auto'].concat(modelProfiles.map((p) => p.id));
-                const id = items[modelPopoverIndex];
-                if (id) applyModelSelection(id);
-            } else if (e.key === 'Escape') {
-                if (isModelPopoverOpen()) { e.preventDefault(); closeModelPopover(); }
-            }
-        });
-    }
-    if (modelPopover) {
-        modelPopover.addEventListener('keydown', (e) => {
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                e.preventDefault();
-                const count = 1 + modelProfiles.length;
-                modelPopoverIndex = (modelPopoverIndex + (e.key === 'ArrowDown' ? 1 : -1) + count) % count;
-                updateModelPopoverActive();
-            } else if (e.key === 'Enter') {
-                e.preventDefault();
-                const items = ['auto'].concat(modelProfiles.map((p) => p.id));
-                const id = items[modelPopoverIndex];
-                if (id) applyModelSelection(id);
-            } else if (e.key === 'Escape') {
-                e.preventDefault();
-                closeModelPopover();
-                if (modelPill) modelPill.focus();
-            }
-        });
-    }
-    document.addEventListener('click', (e) => {
-        if (isModelPopoverOpen() && modelPopover && !modelPopover.contains(e.target) && e.target !== modelPill && !(modelPill && modelPill.contains(e.target))) {
-            closeModelPopover();
-        }
-    });
-    window.addEventListener('focus', () => { refreshModelProfiles(); });
-
+const sendBtn = $('btn-send');
 const micBtn = $('btn-mic');
 const threadTitleEl = $('thread-title');
-const msgCountEl = $('msg-count');
 const searchEl = $('chat-search');
 const jumpBtn = $('jump-latest');
 const slashMenu = $('slash-menu');
@@ -88,6 +36,8 @@ const inputStats = $('input-stats');
 const modelPill = $('model-pill');
 const modelPopover = $('model-popover');
 const wsToast = $('ws-toast');
+const modeMenu = $('mode-chips');
+const modePillBtn = $('mode-pill');
 
 const CORE_SVG =
     '<svg class="leo-core-svg" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
@@ -113,6 +63,8 @@ const MODE_PREFIXES = {
     debug: 'Respond with a root-cause analysis. Explain why it happens, show the evidence, then give a concrete fix.\n\n',
     concise: 'Respond concisely with high signal and minimal fluff.\n\n'
 };
+
+const MODE_LABELS = { standard: 'Standard', architect: 'Architect', code: 'Code', debug: 'Debug', concise: 'Concise' };
 
 let SESSIONS = [];
 let ACTIVE = null;
@@ -154,7 +106,14 @@ function plainTextForSpeech(md) {
     s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1').replace(/\s+/g, ' ').trim();
     return s.slice(0, 200);
 }
-function updateInputStats() { if (!inputStats) return; const n = inputEl.value.length; const tokens = Math.ceil(n / 4); inputStats.textContent = n + ' chars · ~' + tokens + ' tokens'; }
+function updateInputStats() {
+    if (!inputStats) return;
+    const n = inputEl.value.length;
+    const tokens = Math.ceil(n / 4);
+    inputStats.textContent = n + ' chars · ~' + tokens + ' tokens';
+    const host = inputEl.closest('.composer');
+    if (host) host.classList.toggle('has-input', n > 0);
+}
 function greeting() { const h = new Date().getHours(); if (h < 12) return 'Good morning'; if (h < 18) return 'Good afternoon'; return 'Good evening'; }
 function fmtTime(ts) { if (!ts) return ''; const d = new Date(ts * 1000); const now = new Date(); const sameDay = d.toDateString() === now.toDateString(); return sameDay ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); }
 function postJson(path, body) { return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); }
@@ -328,9 +287,63 @@ function handleModelMeta(meta) {
     renderModelPill();
 }
 
+function activeModelLabel() {
+    try { return modelPillLabel() || 'Auto'; } catch (e) { return 'Auto'; }
+}
+
+function wireModelSelector() {
+    if (modelPill) {
+        modelPill.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (isModelPopoverOpen()) closeModelPopover(); else openModelPopover();
+        });
+        modelPill.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (!isModelPopoverOpen()) { openModelPopover(); return; }
+                const count = 1 + modelProfiles.length;
+                modelPopoverIndex = (modelPopoverIndex + (e.key === 'ArrowDown' ? 1 : -1) + count) % count;
+                updateModelPopoverActive();
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                if (!isModelPopoverOpen()) { openModelPopover(); return; }
+                const items = ['auto'].concat(modelProfiles.map((p) => p.id));
+                const id = items[modelPopoverIndex];
+                if (id) applyModelSelection(id);
+            } else if (e.key === 'Escape') {
+                if (isModelPopoverOpen()) { e.preventDefault(); closeModelPopover(); }
+            }
+        });
+    }
+    if (modelPopover) {
+        modelPopover.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const count = 1 + modelProfiles.length;
+                modelPopoverIndex = (modelPopoverIndex + (e.key === 'ArrowDown' ? 1 : -1) + count) % count;
+                updateModelPopoverActive();
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                const items = ['auto'].concat(modelProfiles.map((p) => p.id));
+                const id = items[modelPopoverIndex];
+                if (id) applyModelSelection(id);
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                closeModelPopover();
+                if (modelPill) modelPill.focus();
+            }
+        });
+    }
+    document.addEventListener('click', (e) => {
+        if (isModelPopoverOpen() && modelPopover && !modelPopover.contains(e.target) && e.target !== modelPill && !(modelPill && modelPill.contains(e.target))) {
+            closeModelPopover();
+        }
+    });
+    window.addEventListener('focus', () => { refreshModelProfiles(); });
+}
+
 function activeTitle() { const s = SESSIONS.find((x) => x.id === ACTIVE); return (s && s.title) || 'New Thread'; }
 function updateTitle() { if (threadTitleEl) threadTitleEl.textContent = activeTitle(); }
-function updateCount() { if (!msgCountEl) return; msgCountEl.textContent = String(messagesEl.querySelectorAll('.msg').length); }
 
 /* Markdown renderer (offline-safe) */
 function inlineMd(s) {
@@ -433,6 +446,14 @@ document.addEventListener('click', function (e) {
     if (speakBtn) { var msgSpeak = speakBtn.closest('.msg'); var mdSpeak = msgSpeak ? msgSpeak.querySelector('.md') : null; var rawSpeak = (msgSpeak && typeof msgSpeak._raw === 'string') ? msgSpeak._raw : (mdSpeak ? mdSpeak.innerText : ''); if (rawSpeak) speakReply(rawSpeak, speakBtn); return; }
     var regenBtn = target.closest('.reply-regen');
     if (regenBtn) { var targetMsg = regenBtn.closest('.msg'); if (targetMsg) regenerate(targetMsg); return; }
+    var studioMsgBtn = target.closest('.reply-studio');
+    if (studioMsgBtn) {
+        var sMsg = studioMsgBtn.closest('.msg');
+        var sCards = sMsg ? Array.from(sMsg.querySelectorAll('.code-card')) : [];
+        if (sCards.length) openStudioForCodeCard(sCards[sCards.length - 1]);
+        else openStudio();
+        return;
+    }
     var userCopy = target.closest('.user-copy');
     if (userCopy) { var umsg = userCopy.closest('.msg'); var bubble = umsg ? umsg.querySelector('.bubble') : null; if (bubble) copyWithFeedback(bubble.textContent || '', userCopy); return; }
     var userEdit = target.closest('.user-edit');
@@ -448,8 +469,9 @@ function makeThreadRow(s) {
     const row = document.createElement('div'); row.className = 'thread' + (s.id === ACTIVE ? ' active' : '') + (pinned ? ' pinned' : ''); row.dataset.id = s.id;
     const main = document.createElement('button'); main.className = 'thread-main'; main.type = 'button';
     const title = document.createElement('span'); title.className = 't-title'; title.textContent = s.title || 'New Thread';
-    const time = document.createElement('span'); time.className = 't-time'; time.textContent = fmtTime(s.updated_at);
-    main.appendChild(title); main.appendChild(time); main.addEventListener('click', () => openSession(s.id));
+    const when = fmtTime(s.updated_at);
+    if (when) main.title = 'Updated ' + when;
+    main.appendChild(title); main.addEventListener('click', () => openSession(s.id));
     const actions = document.createElement('div'); actions.className = 'thread-actions';
     const pin = document.createElement('button'); pin.className = 't-pin' + (pinned ? ' active' : ''); pin.type = 'button'; pin.textContent = pinned ? '★' : '☆'; pin.title = pinned ? 'Unpin thread' : 'Pin thread'; pin.setAttribute('aria-label', pin.title);
     pin.addEventListener('click', (e) => { e.stopPropagation(); togglePin(s.id); });
@@ -498,6 +520,7 @@ function renderMinimap() {
     if (!minimapEl) return;
     minimapEl.innerHTML = '';
     const msgs = Array.from(messagesEl.querySelectorAll('.msg'));
+    minimapEl.classList.toggle('is-hidden', msgs.length < 4);
     msgs.forEach((msg, idx) => {
         const b = document.createElement('button');
         b.type = 'button';
@@ -616,7 +639,7 @@ function studioDownloadCurrent() {
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(a.href), 0);
 }
-function refreshArtifactsAndMinimap() { collectArtifacts(); renderMinimap(); updateCount(); }
+function refreshArtifactsAndMinimap() { collectArtifacts(); renderMinimap(); }
 
 /* Messages */
 function appendUserMessage(text) {
@@ -636,15 +659,20 @@ function appendAssistantShell() {
     const head = document.createElement('div'); head.className = 'assistant-head';
     const emblem = document.createElement('div'); emblem.className = 'emblem'; emblem.innerHTML = BRAND_SVG;
     const who = document.createElement('div'); who.className = 'who'; who.textContent = 'L.E.O.';
+    head.appendChild(emblem); head.appendChild(who);
+    const meta = document.createElement('div'); meta.className = 'tool-chip'; meta.style.display = 'none';
+    const md = document.createElement('div'); md.className = 'md'; md.innerHTML = thinkingHTML();
+    const foot = document.createElement('div'); foot.className = 'assistant-foot';
     const actions = document.createElement('div'); actions.className = 'assistant-actions';
     const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'reply-copy'; copy.textContent = 'Copy';
     const regen = document.createElement('button'); regen.type = 'button'; regen.className = 'reply-regen'; regen.textContent = 'Regenerate';
     const speak = document.createElement('button'); speak.type = 'button'; speak.className = 'reply-speak'; speak.textContent = 'Speak';
-    actions.appendChild(copy); actions.appendChild(regen); actions.appendChild(speak);
-    head.appendChild(emblem); head.appendChild(who); head.appendChild(actions);
-    const meta = document.createElement('div'); meta.className = 'tool-chip'; meta.style.display = 'none';
-    const md = document.createElement('div'); md.className = 'md'; md.innerHTML = thinkingHTML();
-    msg.appendChild(head); msg.appendChild(meta); msg.appendChild(md);
+    const studio = document.createElement('button'); studio.type = 'button'; studio.className = 'reply-studio'; studio.textContent = 'Studio';
+    actions.appendChild(copy); actions.appendChild(regen); actions.appendChild(speak); actions.appendChild(studio);
+    const modelTag = document.createElement('span'); modelTag.className = 'assistant-model';
+    modelTag.textContent = activeModelLabel(); modelTag.title = 'Model attribution';
+    foot.appendChild(actions); foot.appendChild(modelTag);
+    msg.appendChild(head); msg.appendChild(meta); msg.appendChild(md); msg.appendChild(foot);
     messagesEl.appendChild(msg);
     refreshArtifactsAndMinimap();
     return { msg, md, meta };
@@ -662,10 +690,9 @@ function renderWelcome() {
         card.className = 'starter-card' + (s.featured ? ' featured' : '');
         card.dataset.prompt = s.prompt;
         card.innerHTML =
-            '<span class="sc-tag">' + escapeHtml(s.tag) + '</span>' +
             '<span class="sc-icon">' + s.icon + '</span>' +
-            '<span class="sc-title">' + escapeHtml(s.title) + '</span>' +
-            '<span class="sc-desc">' + escapeHtml(s.desc) + '</span>';
+            '<span class="sc-body"><span class="sc-title">' + escapeHtml(s.title) + '</span><span class="sc-desc">' + escapeHtml(s.desc) + '</span></span>' +
+            '<span class="sc-tag">' + escapeHtml(s.tag) + '</span>';
         card.addEventListener('pointermove', (e) => {
             const r = card.getBoundingClientRect();
             card.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
@@ -712,8 +739,9 @@ function autoGrow() {
 }
 function setStreamingUI(on) {
     isStreaming = on;
-    sendBtn.textContent = on ? 'Stop' : 'Send';
     sendBtn.classList.toggle('is-stop', on);
+    sendBtn.title = on ? 'Stop' : 'Send';
+    sendBtn.setAttribute('aria-label', on ? 'Stop generating' : 'Send message');
     if (!on) setAppState(pttActive ? 'listening' : 'idle');
 }
 
@@ -1044,12 +1072,37 @@ function setMode(mode) {
     Array.from(document.querySelectorAll('.mode-chip')).forEach((btn) => {
         const on = btn.dataset.mode === activeMode;
         btn.classList.toggle('active', on);
-        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.setAttribute('aria-checked', on ? 'true' : 'false');
     });
+    const label = document.querySelector('.mode-pill .mode-label');
+    if (label) label.textContent = MODE_LABELS[activeMode] || 'Standard';
 }
+function isModeMenuOpen() { return !!(modeMenu && modeMenu.classList.contains('open')); }
+function openModeMenu() {
+    if (!modeMenu) return;
+    closeModelPopover();
+    modeMenu.classList.add('open');
+    modeMenu.setAttribute('aria-hidden', 'false');
+    if (modePillBtn) modePillBtn.setAttribute('aria-expanded', 'true');
+}
+function closeModeMenu() {
+    if (!modeMenu) return;
+    modeMenu.classList.remove('open');
+    modeMenu.setAttribute('aria-hidden', 'true');
+    if (modePillBtn) modePillBtn.setAttribute('aria-expanded', 'false');
+}
+function toggleModeMenu() { if (isModeMenuOpen()) closeModeMenu(); else openModeMenu(); }
 function wireModeChips() {
     Array.from(document.querySelectorAll('.mode-chip')).forEach((btn) => {
-        btn.addEventListener('click', () => { setMode(btn.dataset.mode || 'standard'); inputEl.focus(); });
+        btn.addEventListener('click', () => { setMode(btn.dataset.mode || 'standard'); closeModeMenu(); inputEl.focus(); });
+    });
+    if (modePillBtn) {
+        modePillBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleModeMenu(); });
+    }
+    document.addEventListener('click', (e) => {
+        if (isModeMenuOpen() && modeMenu && !modeMenu.contains(e.target) && !(modePillBtn && modePillBtn.contains(e.target))) {
+            closeModeMenu();
+        }
     });
 }
 
@@ -1207,6 +1260,7 @@ function wireKeyboard() {
         }
 
         if (key === 'escape') {
+            if (isModeMenuOpen()) { e.preventDefault(); closeModeMenu(); return; }
             if (isPaletteOpen()) { e.preventDefault(); closePalette(); inputEl.focus(); return; }
             if (isShortcutsOpen()) { e.preventDefault(); closeShortcuts(); inputEl.focus(); return; }
             if (isStreaming && abortCtl) { e.preventDefault(); abortCtl.abort(); return; }
@@ -1239,7 +1293,11 @@ function wireComposer() {
 
     const readToggle = $('read-aloud');
     if (readToggle) {
-        readToggle.addEventListener('change', () => { readAloud = !!readToggle.checked; });
+        const readLabel = readToggle.closest('.read-toggle');
+        readToggle.addEventListener('change', () => {
+            readAloud = !!readToggle.checked;
+            if (readLabel) readLabel.classList.toggle('active', readAloud);
+        });
     }
 }
 
@@ -1248,7 +1306,6 @@ function wireTopbar() {
     const ne = $('btn-new'); if (ne) ne.addEventListener('click', () => { if (!isStreaming) newChat(); });
     const ex = $('btn-export'); if (ex) ex.addEventListener('click', exportMarkdown);
     const cp = $('btn-control'); if (cp) cp.addEventListener('click', () => fleet('open_control_panel'));
-    const cpt = $('btn-control-top'); if (cpt) cpt.addEventListener('click', () => fleet('open_control_panel'));
     const min = $('win-min'); if (min) min.addEventListener('click', () => fleet('workspace_minimize'));
     const max = $('win-max'); if (max) max.addEventListener('click', () => fleet('workspace_toggle_maximize'));
     const close = $('win-close'); if (close) close.addEventListener('click', () => fleet('workspace_close'));
@@ -1261,6 +1318,7 @@ function wireTopbar() {
 async function boot() {
     wireTopbar();
     wireComposer();
+    wireModelSelector();
     wireModeChips();
     wirePTT();
     wireStudio();
